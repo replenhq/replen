@@ -1,0 +1,240 @@
+import { sqliteTable, text, integer, real, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+export const users = sqliteTable(
+  "users",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    firebaseUid: text("firebase_uid").notNull(),
+    email: text("email").notNull(),
+    displayName: text("display_name"),
+    role: text("role").notNull().default("user"),
+    status: text("status").notNull().default("active"),
+    canUseSharedLlm: integer("can_use_shared_llm", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    lastLoginAt: integer("last_login_at", { mode: "timestamp" }),
+    lastViewedAt: integer("last_viewed_at", { mode: "timestamp" }),
+  },
+  (t) => ({
+    uniqUid: uniqueIndex("uniq_user_firebase_uid").on(t.firebaseUid),
+    uniqEmail: uniqueIndex("uniq_user_email").on(t.email),
+  })
+);
+
+export const userSettings = sqliteTable(
+  "user_settings",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    githubToken: text("github_token"),
+    githubWriteToken: text("github_write_token"),
+    deepseekApiKey: text("deepseek_api_key"),
+    anthropicApiKey: text("anthropic_api_key"),
+    threadsHandles: text("threads_handles"),
+    redditSubs: text("reddit_subs"),
+    tiktokHandles: text("tiktok_handles"),
+    emailToAddress: text("email_to_address"),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    cronHourUtc: integer("cron_hour_utc").notNull().default(6),
+    dailyCostCapUsd: real("daily_cost_cap_usd").notNull().default(5.0),
+    webhookUrl: text("webhook_url"),
+    webhookKind: text("webhook_kind").notNull().default("generic"),
+    ingestToken: text("ingest_token"),
+    detectedLanguages: text("detected_languages"),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqUser: uniqueIndex("uniq_settings_user").on(t.userId),
+  })
+);
+
+export const curatedSources = sqliteTable(
+  "curated_sources",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    kind: text("kind").notNull(),
+    value: text("value").notNull(),
+    label: text("label"),
+    addedByUserId: integer("added_by_user_id").references(() => users.id),
+    proposalId: integer("proposal_id"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqKindValue: uniqueIndex("uniq_curated_kind_value").on(t.kind, t.value),
+  })
+);
+
+export const proposedSources = sqliteTable(
+  "proposed_sources",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    value: text("value").notNull(),
+    note: text("note"),
+    status: text("status").notNull().default("pending"),
+    reviewedByUserId: integer("reviewed_by_user_id").references(() => users.id),
+    reviewedAt: integer("reviewed_at", { mode: "timestamp" }),
+    adminNote: text("admin_note"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxStatus: index("idx_proposal_status").on(t.status),
+    idxUser: index("idx_proposal_user").on(t.userId),
+  })
+);
+
+export const candidates = sqliteTable(
+  "candidates",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    source: text("source").notNull(),
+    sourceItemId: text("source_item_id").notNull(),
+    title: text("title"),
+    url: text("url").notNull(),
+    githubUrl: text("github_url"),
+    author: text("author"),
+    score: integer("score"),
+    postedAt: integer("posted_at", { mode: "timestamp" }),
+    fetchedAt: integer("fetched_at", { mode: "timestamp" }).notNull(),
+    rawJson: text("raw_json"),
+  },
+  (t) => ({
+    uniqSourceItem: uniqueIndex("uniq_source_item_user").on(t.userId, t.source, t.sourceItemId),
+    idxGithub: index("idx_candidates_github").on(t.githubUrl),
+    idxUser: index("idx_candidates_user").on(t.userId),
+  })
+);
+
+export const repos = sqliteTable(
+  "repos",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    owner: text("owner").notNull(),
+    name: text("name").notNull(),
+    url: text("url").notNull(),
+    description: text("description"),
+    stars: integer("stars"),
+    forks: integer("forks"),
+    license: text("license"),
+    primaryLanguage: text("primary_language"),
+    pushedAt: integer("pushed_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }),
+    defaultBranch: text("default_branch"),
+    readmeMd: text("readme_md"),
+    readmeSha: text("readme_sha"),
+    firstSeenAt: integer("first_seen_at", { mode: "timestamp" }).notNull(),
+    lastSeenAt: integer("last_seen_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqRepo: uniqueIndex("uniq_repo").on(t.owner, t.name),
+  })
+);
+
+export const safetyScans = sqliteTable("safety_scans", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  repoId: integer("repo_id").notNull().references(() => repos.id, { onDelete: "cascade" }),
+  scannedAt: integer("scanned_at", { mode: "timestamp" }).notNull(),
+  postinstallHooks: text("postinstall_hooks"),
+  suspiciousPatterns: text("suspicious_patterns"),
+  ageDays: integer("age_days"),
+  daysSincePush: integer("days_since_push"),
+  contributorCount: integer("contributor_count"),
+  starVelocity: real("star_velocity"),
+  secretsFound: integer("secrets_found", { mode: "boolean" }).default(false),
+  riskLevel: text("risk_level"),
+  notes: text("notes"),
+});
+
+export const projectProfiles = sqliteTable(
+  "project_profiles",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    slug: text("slug").notNull(),
+    path: text("path").notNull(),
+    name: text("name").notNull(),
+    readmeMd: text("readme_md"),
+    claudeMd: text("claude_md"),
+    techSummary: text("tech_summary"),
+    profileHash: text("profile_hash").notNull(),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    included: integer("included", { mode: "boolean" }).notNull().default(true),
+    sensitivity: text("sensitivity").notNull().default("low"),
+    llmProvider: text("llm_provider").notNull().default("auto"),
+    githubFullName: text("github_full_name"),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqSlug: uniqueIndex("uniq_profile_user_slug").on(t.userId, t.slug),
+    idxUser: index("idx_profile_user").on(t.userId),
+  })
+);
+
+export const matches = sqliteTable(
+  "matches",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    repoId: integer("repo_id").notNull().references(() => repos.id, { onDelete: "cascade" }),
+    projectId: integer("project_id").references(() => projectProfiles.id, { onDelete: "cascade" }),
+    runId: integer("run_id").notNull(),
+    relevance: text("relevance").notNull(),
+    relevanceScore: integer("relevance_score"),
+    summary: text("summary"),
+    whyUseful: text("why_useful"),
+    suggestedUse: text("suggested_use"),
+    integrationApproach: text("integration_approach"),
+    risks: text("risks"),
+    writeupMd: text("writeup_md"),
+    userStatus: text("user_status").notNull().default("unread"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    handoffPrUrl: text("handoff_pr_url"),
+    handoffCreatedAt: integer("handoff_created_at", { mode: "timestamp" }),
+    handoffPrStatus: text("handoff_pr_status"),
+    handoffPrCheckedAt: integer("handoff_pr_checked_at", { mode: "timestamp" }),
+    integratedAt: integer("integrated_at", { mode: "timestamp" }),
+    personalNote: text("personal_note"),
+    userFeedback: text("user_feedback"),
+    sourceKind: text("source_kind"),
+    archivedAt: integer("archived_at", { mode: "timestamp" }),
+  },
+  (t) => ({
+    idxRepoProject: index("idx_match_repo_project").on(t.repoId, t.projectId),
+    idxRun: index("idx_match_run").on(t.runId),
+    idxUser: index("idx_match_user").on(t.userId),
+  })
+);
+
+export const creatorAliases = sqliteTable(
+  "creator_aliases",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    kind: text("kind").notNull(),
+    value: text("value").notNull(),
+    creatorKey: text("creator_key").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqKindValue: uniqueIndex("uniq_creator_alias_kind_value").on(t.kind, t.value),
+    idxCreator: index("idx_creator_alias_creator").on(t.creatorKey),
+  })
+);
+
+export const digestRuns = sqliteTable("digest_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+  startedAt: integer("started_at", { mode: "timestamp" }).notNull(),
+  finishedAt: integer("finished_at", { mode: "timestamp" }),
+  candidatesFound: integer("candidates_found").default(0),
+  reposAnalyzed: integer("repos_analyzed").default(0),
+  matchesCreated: integer("matches_created").default(0),
+  emailSent: integer("email_sent", { mode: "boolean" }).default(false),
+  errorLog: text("error_log"),
+  deepseekInputTokens: integer("deepseek_input_tokens").default(0),
+  deepseekOutputTokens: integer("deepseek_output_tokens").default(0),
+  anthropicInputTokens: integer("anthropic_input_tokens").default(0),
+  anthropicOutputTokens: integer("anthropic_output_tokens").default(0),
+  costUsd: real("cost_usd").default(0),
+  pausedReason: text("paused_reason"),
+});

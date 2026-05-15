@@ -1,0 +1,20 @@
+export type FetchedCandidate = {
+  source: string;
+  sourceItemId: string;
+  title: string;
+  url: string;
+  githubUrl: string | null;
+  author: string | null;
+  score: number | null;
+  postedAt: Date | null;
+  raw: unknown;
+};
+
+export type FetcherContext = {
+  detectedLanguages?: string | null;
+};
+
+export type Fetcher = {
+  name: string;
+  run(ctx?: FetcherContext): Promise<FetchedCandidate[]>;
+};

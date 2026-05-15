@@ -1,0 +1,60 @@
+import { db, schema } from "../db/client";
+import { eq } from "drizzle-orm";
+import { decryptSecret } from "../lib/crypto";
+
+export type UserConfig = {
+  userId: number;
+  githubToken: string | undefined;
+  deepseekApiKey: string | undefined;
+  anthropicApiKey: string | undefined;
+  threadsHandles: string;
+  redditSubs: string;
+  tiktokHandles: string;
+  emailToAddress: string | undefined;
+  detectedLanguages: string | null;
+};
+
+export async function resolveUserConfig(userId: number): Promise<UserConfig> {
+  const user = await db.select().from(schema.users).where(eq(schema.users.id, userId)).get();
+  if (!user) throw new Error(`user ${userId} not found`);
+
+  const settings = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, userId)).get();
+  const curated = await db.select().from(schema.curatedSources);
+
+  const curatedThreads = curated.filter((c) => c.kind === "threads").map((c) => c.value);
+  const curatedReddit = curated.filter((c) => c.kind === "reddit").map((c) => c.value);
+  const curatedTiktok = curated.filter((c) => c.kind === "tiktok").map((c) => c.value);
+  const userThreads = (settings?.threadsHandles ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const userReddit = (settings?.redditSubs ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const userTiktok = (settings?.tiktokHandles ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const mergedThreads = Array.from(new Set([...userThreads, ...curatedThreads]));
+  const mergedReddit = Array.from(new Set([...userReddit, ...curatedReddit]));
+  const mergedTiktok = Array.from(new Set([...userTiktok, ...curatedTiktok]));
+
+  const canUseShared = !!user.canUseSharedLlm;
+
+  const decGithub = settings?.githubToken ? safeDec(settings.githubToken) : null;
+  const decDeepseek = settings?.deepseekApiKey ? safeDec(settings.deepseekApiKey) : null;
+  const decAnthropic = settings?.anthropicApiKey ? safeDec(settings.anthropicApiKey) : null;
+
+  return {
+    userId,
+    githubToken: decGithub || undefined,
+    deepseekApiKey: decDeepseek || (canUseShared ? process.env.DEEPSEEK_API_KEY : undefined) || undefined,
+    anthropicApiKey: decAnthropic || (canUseShared ? process.env.ANTHROPIC_API_KEY : undefined) || undefined,
+    threadsHandles: mergedThreads.join(","),
+    redditSubs: mergedReddit.join(","),
+    tiktokHandles: mergedTiktok.join(","),
+    emailToAddress: settings?.emailToAddress || process.env.EMAIL_TO_ADDRESS || undefined,
+    detectedLanguages: settings?.detectedLanguages ?? null,
+  };
+}
+
+function safeDec(stored: string): string | null {
+  try {
+    return decryptSecret(stored);
+  } catch (e) {
+    console.error(`[user-config] decrypt failed: ${(e as any)?.message ?? e}`);
+    return null;
+  }
+}
