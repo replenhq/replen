@@ -23,7 +23,8 @@ export async function setupMcp(token: string, base: string): Promise<void> {
   console.log(`  Wiring replen MCP into Claude Code config…`);
 
   if (existsSync(CONFIG_PATH)) {
-    const backup = `${CONFIG_PATH}.bak`;
+    const ts = new Date().toISOString().replace(/[:.]/g, "-");
+    const backup = `${CONFIG_PATH}.bak.${ts}`;
     writeFileSync(backup, readFileSync(CONFIG_PATH));
     console.log(`  (backed up existing config to ${backup})`);
   }

@@ -1,0 +1,40 @@
+import { randomBytes } from "node:crypto";
+
+type Entry = { token: string; base: string; userId: number; state: string; expiresAt: number };
+
+const codes = new Map<string, Entry>();
+const TTL_MS = 2 * 60 * 1000;
+
+function purge(): void {
+  const now = Date.now();
+  for (const [k, v] of codes) {
+    if (v.expiresAt < now) codes.delete(k);
+  }
+}
+
+export function issueCliAuthCode(userId: number, token: string, base: string, state: string): string {
+  purge();
+  const code = "cac_" + randomBytes(24).toString("base64url");
+  codes.set(code, {
+    token,
+    base,
+    userId,
+    state,
+    expiresAt: Date.now() + TTL_MS,
+  });
+  return code;
+}
+
+export type RedeemResult =
+  | { ok: true; token: string; base: string; userId: number }
+  | { ok: false; error: string };
+
+export function redeemCliAuthCode(code: string, state: string): RedeemResult {
+  purge();
+  const entry = codes.get(code);
+  if (!entry) return { ok: false, error: "unknown or expired code" };
+  codes.delete(code);
+  if (entry.state !== state) return { ok: false, error: "state mismatch" };
+  if (entry.expiresAt < Date.now()) return { ok: false, error: "code expired" };
+  return { ok: true, token: entry.token, base: entry.base, userId: entry.userId };
+}

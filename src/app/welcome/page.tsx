@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth/current-user";
-import { decryptSecret, maybeEncrypt } from "@/lib/crypto";
+import { writeUserSecret } from "@/lib/user-secrets";
 import { autoDetectAndStoreRepos } from "@/lib/github-repo-detect";
 import { runPipelineForUser } from "@/scheduler/run-once";
 
@@ -39,7 +39,7 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
     const token = ((form.get("githubToken") as string) ?? "").trim();
     if (!token) return;
     const existing = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, u.id)).get();
-    const enc = maybeEncrypt(token);
+    const enc = await writeUserSecret(u.id, token);
     if (existing) {
       await db.update(schema.userSettings).set({ githubToken: enc, githubWriteToken: enc, updatedAt: new Date() }).where(eq(schema.userSettings.userId, u.id));
     } else {
@@ -68,9 +68,7 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
     redirect("/runs");
   }
 
-  const tokenForDisplay = settings?.githubToken
-    ? (() => { try { return decryptSecret(settings.githubToken!); } catch { return null; } })()
-    : null;
+  const tokenForDisplay = settings?.githubToken ? "•••••" : null;
 
   return (
     <>

@@ -4,9 +4,9 @@ import { db, schema } from "@/db/client";
 import { and, eq, isNotNull, isNull, lt } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth/current-user";
-import { decryptSecret } from "@/lib/crypto";
+import { readUserSecret } from "@/lib/user-secrets";
 import { createHandoffPR, fetchPrState } from "@/lib/github-pr";
-import { handoffBranchName, handoffFilePath, renderHandoff } from "@/lib/handoff-template";
+import { handoffBranchName, handoffFilePath, renderHandoff, sanitizePrTitle } from "@/lib/handoff-template";
 
 const ALLOWED_STATUSES = new Set(["unread", "hidden", "starred"]);
 const ALLOWED_FEEDBACK = new Set(["good", "bad", "clear"]);
@@ -75,7 +75,7 @@ export async function createHandoff(matchId: number): Promise<{ ok: boolean; prU
 
   const settings = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, user.id)).get();
   const tokenStored = settings?.githubToken ?? settings?.githubWriteToken ?? null;
-  const writeToken = tokenStored ? safeDec(tokenStored) : null;
+  const writeToken = tokenStored ? await safeReadSecret(user.id, "githubToken", tokenStored, "create-handoff") : null;
   if (!writeToken) return { ok: false, reason: "add a GitHub PAT on /settings first (Contents: write + Pull requests: write)" };
 
   const filePath = handoffFilePath(repo.owner, repo.name);
@@ -86,15 +86,20 @@ export async function createHandoff(matchId: number): Promise<{ ok: boolean; prU
     project.slug,
     filePath,
   );
-  const prTitle = `Handoff: ${repo.owner}/${repo.name}`;
+  const prTitle = sanitizePrTitle(`Handoff: ${repo.owner}/${repo.name}`);
+  const safeOwner = repo.owner.replace(/[`\n]/g, "");
+  const safeName = repo.name.replace(/[`\n]/g, "");
+  const safeSlug = project.slug.replace(/[`\n]/g, "");
+  const safeFile = filePath.replace(/[`\n]/g, "");
+  const safeRelevance = String(match.relevance).replace(/[`\n]/g, "");
   const prBody = `Automated handoff from replen.
 
-This PR adds \`${filePath}\` describing why \`${repo.owner}/${repo.name}\` surfaced as a potential fit for \`${project.slug}\`, plus a prompt for Claude Code / Codex to re-evaluate it with knowledge of this codebase.
+This PR adds \`${safeFile}\` describing why \`${safeOwner}/${safeName}\` surfaced as a potential fit for \`${safeSlug}\`, plus a prompt for Claude Code / Codex to re-evaluate it with knowledge of this codebase.
 
 Source: ${repo.url}
-Match relevance: ${match.relevance}${match.relevanceScore != null ? ` (${match.relevanceScore})` : ""}
+Match relevance: ${safeRelevance}${match.relevanceScore != null ? ` (${match.relevanceScore})` : ""}
 
-Merge or close — either way the next handoff goes into its own PR.`;
+Merge or close - either way the next handoff goes into its own PR.`;
 
   let result;
   try {
@@ -113,7 +118,7 @@ Merge or close — either way the next handoff goes into its own PR.`;
   }
 
   if (result.skipped === "file_exists") {
-    return { ok: false, reason: `${filePath} already exists on the default branch — skipped` };
+    return { ok: false, reason: `${filePath} already exists on the default branch - skipped` };
   }
 
   await db
@@ -124,13 +129,19 @@ Merge or close — either way the next handoff goes into its own PR.`;
   return { ok: true, prUrl: result.prUrl };
 }
 
-function safeDec(stored: string): string | null {
-  try { return decryptSecret(stored); } catch { return null; }
+async function safeReadSecret(
+  userId: number,
+  column: string,
+  stored: string,
+  reason: Parameters<typeof readUserSecret>[3],
+): Promise<string | null> {
+  try { return await readUserSecret(userId, column, stored, reason); } catch { return null; }
 }
 
 export async function archiveOldHidden(days: number = 90): Promise<{ ok: boolean; archived: number }> {
   const user = await requireUser();
-  const cutoff = new Date(Date.now() - days * 86400_000);
+  const safeDays = Math.max(Number.isFinite(days) ? Math.floor(days) : 90, 30);
+  const cutoff = new Date(Date.now() - safeDays * 86400_000);
   const res = await db
     .update(schema.matches)
     .set({ archivedAt: new Date() })
@@ -185,7 +196,7 @@ export async function refreshHandoffStatuses(): Promise<{ ok: boolean; checked: 
   const user = await requireUser();
   const settings = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, user.id)).get();
   const tokenStored = settings?.githubToken ?? settings?.githubWriteToken ?? null;
-  const token = tokenStored ? safeDec(tokenStored) : null;
+  const token = tokenStored ? await safeReadSecret(user.id, "githubToken", tokenStored, "create-handoff") : null;
   if (!token) return { ok: false, checked: 0, merged: 0, reason: "no PAT on file" };
 
   const halfHourAgo = new Date(Date.now() - 30 * 60_000);

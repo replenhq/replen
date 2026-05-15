@@ -18,7 +18,7 @@ async function main() {
     return;
   }
   if (process.argv[2] === "--help" || process.argv[2] === "-h") {
-    console.error(`replen-mcp — MCP server for replen (https://replen.dev)
+    console.error(`replen-mcp: MCP server for replen (https://replen.dev)
 
 Commands:
   replen-mcp setup --token=<DIGEST_TOKEN> [--base=<URL>]
@@ -26,7 +26,7 @@ Commands:
 
   replen-mcp
       Run as MCP stdio server. Reads DIGEST_TOKEN and DIGEST_BASE_URL from env.
-      Spawned by your MCP host (Claude Code / Codex) — you shouldn't run this directly.
+      Spawned by your MCP host (Claude Code / Codex); you shouldn't run this directly.
 `);
     return;
   }

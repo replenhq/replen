@@ -49,7 +49,7 @@ export async function GET(req: Request) {
 function authorized(req: Request): boolean {
   const token = process.env.SYNC_TOKEN;
   if (!token) {
-    console.error("[/api/sync] SYNC_TOKEN env var not set — refusing all requests");
+    console.error("[/api/sync] SYNC_TOKEN env var not set - refusing all requests");
     return false;
   }
   const got = req.headers.get("x-sync-token");

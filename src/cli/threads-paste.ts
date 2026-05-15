@@ -42,7 +42,7 @@ if (lastDate !== null) {
 }
 
 if (splits.length === 0) {
-  console.error("no posts found — expected lines with DD/MM/YYYY date markers");
+  console.error("no posts found - expected lines with DD/MM/YYYY date markers");
   process.exit(1);
 }
 

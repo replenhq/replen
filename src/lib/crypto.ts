@@ -1,12 +1,10 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
-const PREFIX = "enc:v1:";
+const PREFIX_V1 = "enc:v1:";
+const PREFIX_V2 = "enc:v2:";
 const ALGO = "aes-256-gcm";
 
-let cachedKey: Buffer | null = null;
-
-function getKey(): Buffer {
-  if (cachedKey) return cachedKey;
+function getMasterKey(): Buffer {
   const raw = process.env.ENCRYPTION_KEY;
   if (!raw) {
     throw new Error(
@@ -23,43 +21,93 @@ function getKey(): Buffer {
   if (buf.length !== 32) {
     throw new Error(`ENCRYPTION_KEY must decode to 32 bytes, got ${buf.length}`);
   }
-  cachedKey = buf;
   return buf;
 }
 
-export function isEncrypted(s: string | null | undefined): boolean {
-  return typeof s === "string" && s.startsWith(PREFIX);
+export function assertEncryptionKeyForBoot(): void {
+  if (process.env.NODE_ENV !== "production") return;
+  try {
+    getMasterKey();
+  } catch (e) {
+    console.error(`[crypto] FATAL: ${(e as Error).message}`);
+    console.error(`[crypto] Refusing to boot in production without ENCRYPTION_KEY.`);
+    process.exit(1);
+  }
 }
 
-export function encryptSecret(plaintext: string): string {
-  if (!plaintext) return plaintext;
-  const key = getKey();
+export function isEncrypted(s: string | null | undefined): boolean {
+  return typeof s === "string" && (s.startsWith(PREFIX_V1) || s.startsWith(PREFIX_V2));
+}
+
+function encryptWith(key: Buffer, plaintext: string, prefix: string, header = ""): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv(ALGO, key, iv);
   const ct = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
-  return `${PREFIX}${iv.toString("base64")}:${tag.toString("base64")}:${ct.toString("base64")}`;
+  return `${prefix}${header}${iv.toString("base64")}:${tag.toString("base64")}:${ct.toString("base64")}`;
 }
 
-export function decryptSecret(stored: string | null | undefined): string | null {
-  if (!stored) return null;
-  if (!stored.startsWith(PREFIX)) return stored;
-  const body = stored.slice(PREFIX.length);
+function decryptWith(key: Buffer, body: string): string {
   const parts = body.split(":");
   if (parts.length !== 3) throw new Error("malformed encrypted secret");
   const [ivB64, tagB64, ctB64] = parts;
-  const key = getKey();
   const decipher = createDecipheriv(ALGO, key, Buffer.from(ivB64, "base64"));
   decipher.setAuthTag(Buffer.from(tagB64, "base64"));
   const pt = Buffer.concat([decipher.update(Buffer.from(ctB64, "base64")), decipher.final()]);
   return pt.toString("utf8");
 }
 
-export function maybeEncrypt(plaintext: string | null | undefined): string | null {
-  if (!plaintext) return null;
-  if (!process.env.ENCRYPTION_KEY) {
-    console.warn("[crypto] ENCRYPTION_KEY not set — storing secret as plaintext");
-    return plaintext;
+export function encryptSecret(plaintext: string): string {
+  if (!plaintext) return plaintext;
+  return encryptWith(getMasterKey(), plaintext, PREFIX_V1);
+}
+
+export function decryptSecret(stored: string | null | undefined): string | null {
+  if (!stored) return null;
+  if (stored.startsWith(PREFIX_V1)) {
+    return decryptWith(getMasterKey(), stored.slice(PREFIX_V1.length));
   }
-  return encryptSecret(plaintext);
+  if (stored.startsWith(PREFIX_V2)) {
+    throw new Error("v2 ciphertext requires decryptForUser(userId, reason)");
+  }
+  return stored;
+}
+
+export function generateDek(): { dek: Buffer; ciphertext: string } {
+  const dek = randomBytes(32);
+  const ciphertext = encryptWith(getMasterKey(), dek.toString("base64"), PREFIX_V1);
+  return { dek, ciphertext };
+}
+
+export function unwrapDek(stored: string): Buffer {
+  if (!stored.startsWith(PREFIX_V1)) throw new Error("DEK must be v1-wrapped");
+  const dekB64 = decryptWith(getMasterKey(), stored.slice(PREFIX_V1.length));
+  const dek = Buffer.from(dekB64, "base64");
+  if (dek.length !== 32) throw new Error("Unwrapped DEK must be 32 bytes");
+  return dek;
+}
+
+export function encryptForUserWithDek(userId: number, dek: Buffer, plaintext: string): string {
+  if (!plaintext) return plaintext;
+  if (!Number.isInteger(userId) || userId <= 0) throw new Error("encryptForUserWithDek: bad userId");
+  return encryptWith(dek, plaintext, PREFIX_V2, `${userId}:`);
+}
+
+export function parseV2(stored: string): { userId: number; body: string } {
+  if (!stored.startsWith(PREFIX_V2)) throw new Error("not a v2 ciphertext");
+  const tail = stored.slice(PREFIX_V2.length);
+  const sep = tail.indexOf(":");
+  if (sep < 1) throw new Error("malformed v2 header");
+  const userId = parseInt(tail.slice(0, sep), 10);
+  if (!Number.isInteger(userId) || userId <= 0) throw new Error("malformed v2 userId");
+  return { userId, body: tail.slice(sep + 1) };
+}
+
+export function decryptWithDek(stored: string, dek: Buffer): string {
+  const { body } = parseV2(stored);
+  return decryptWith(dek, body);
+}
+
+export function hashIngestToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
 }

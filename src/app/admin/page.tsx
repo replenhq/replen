@@ -108,7 +108,7 @@ export default async function AdminPage() {
 
       <h2 style={{ marginTop: 24 }}>Add user</h2>
       <p className="meta">
-        Enter the email of someone you want to grant access. They sign in via Firebase Auth at /login — on first sign-in their row is upgraded with their Firebase UID.
+        Enter the email of someone you want to grant access. They sign in via Firebase Auth at /login; on first sign-in their row is upgraded with their Firebase UID.
       </p>
       <form action={addUser} style={{ display: "flex", gap: 8, marginTop: 8 }}>
         <input name="email" type="email" placeholder="friend@example.com" required style={{ padding: 6, minWidth: 280 }} />
@@ -137,7 +137,7 @@ export default async function AdminPage() {
               <td>
                 <form className="inline" action={async () => { "use server"; await setSharedLlm(u.id, !u.canUseSharedLlm); }}>
                   <button style={u.canUseSharedLlm ? { background: "#a4d8a4", color: "#1a1a1a" } : undefined}>
-                    {u.canUseSharedLlm ? "✓ allowed" : "—"}
+                    {u.canUseSharedLlm ? "✓ allowed" : "-"}
                   </button>
                 </form>
               </td>

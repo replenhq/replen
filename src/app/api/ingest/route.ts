@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db, schema } from "@/db/client";
 import { and, eq } from "drizzle-orm";
+import { hashIngestToken } from "@/lib/crypto";
 
 export async function POST(req: Request) {
   const token = req.headers.get("x-ingest-token");
@@ -9,7 +10,7 @@ export async function POST(req: Request) {
   const settings = await db
     .select()
     .from(schema.userSettings)
-    .where(eq(schema.userSettings.ingestToken, token))
+    .where(eq(schema.userSettings.ingestTokenHash, hashIngestToken(token)))
     .get();
   if (!settings) return NextResponse.json({ ok: false, error: "invalid token" }, { status: 401 });
 

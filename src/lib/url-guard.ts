@@ -1,0 +1,85 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+
+const BLOCKED_HOSTS = new Set([
+  "localhost",
+  "ip6-localhost",
+  "ip6-loopback",
+  "metadata.google.internal",
+]);
+
+export type UrlGuardResult =
+  | { ok: true; url: URL }
+  | { ok: false; error: string };
+
+export function validateWebhookUrl(input: string): UrlGuardResult {
+  const trimmed = input.trim();
+  if (!trimmed) return { ok: false, error: "URL required" };
+  let u: URL;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "Not a valid URL" };
+  }
+  if (u.protocol !== "https:") {
+    return { ok: false, error: "Webhook must be https://" };
+  }
+  const host = u.hostname.toLowerCase();
+  if (!host) return { ok: false, error: "Missing hostname" };
+  if (BLOCKED_HOSTS.has(host)) return { ok: false, error: "Hostname is not allowed" };
+  if (isIP(host) !== 0) {
+    return { ok: false, error: "IP-literal hostnames are not allowed; use a domain name" };
+  }
+  if (/\.(local|internal|corp|home|lan|intranet)$/i.test(host)) {
+    return { ok: false, error: "Internal-zone hostname is not allowed" };
+  }
+  return { ok: true, url: u };
+}
+
+function isPrivateAddress(addr: string, family: number): boolean {
+  if (family === 4) {
+    const parts = addr.split(".").map((n) => parseInt(n, 10));
+    if (parts.length !== 4 || parts.some((p) => Number.isNaN(p))) return true;
+    const [a, b] = parts;
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 0) return true;
+    if (a === 255 && parts[1] === 255 && parts[2] === 255 && parts[3] === 255) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (family === 6) {
+    const lower = addr.toLowerCase();
+    if (lower === "::1" || lower === "::") return true;
+    if (lower.startsWith("fc") || lower.startsWith("fd")) return true;
+    if (lower.startsWith("fe80:")) return true;
+    if (lower.startsWith("fec0:")) return true;
+    if (lower.startsWith("ff")) return true;
+    const v4mapped = lower.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+    if (v4mapped) return isPrivateAddress(v4mapped[1], 4);
+    return false;
+  }
+  return true;
+}
+
+export async function resolveSafe(url: URL): Promise<UrlGuardResult> {
+  const host = url.hostname.toLowerCase();
+  if (BLOCKED_HOSTS.has(host)) return { ok: false, error: "Hostname blocked" };
+  if (isIP(host) !== 0) return { ok: false, error: "IP-literal hostnames are not allowed" };
+  let addrs: Array<{ address: string; family: number }>;
+  try {
+    addrs = await lookup(host, { all: true });
+  } catch (e) {
+    return { ok: false, error: `DNS lookup failed: ${(e as Error).message}` };
+  }
+  for (const a of addrs) {
+    if (isPrivateAddress(a.address, a.family)) {
+      return { ok: false, error: `Resolved address ${a.address} is in a private range` };
+    }
+  }
+  return { ok: true, url };
+}

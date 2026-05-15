@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { getTokens } from "next-firebase-auth-edge/lib/next/tokens";
 import { authConfig } from "./config";
 import { db, schema } from "@/db/client";
-import { and, eq, isNull } from "drizzle-orm";
+import { eq, isNull } from "drizzle-orm";
 
 export type CurrentUser = {
   id: number;
@@ -19,6 +19,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
 
   const uid = tokens.decodedToken.uid;
   const email = (tokens.decodedToken.email as string) ?? "";
+  const emailVerified = Boolean((tokens.decodedToken as { email_verified?: boolean }).email_verified);
   const displayName = (tokens.decodedToken.name as string) ?? null;
 
   let row = await db
@@ -30,14 +31,18 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   if (!row && email) {
     const invited = await db.select().from(schema.users).where(eq(schema.users.email, email)).get();
     if (invited && invited.firebaseUid.startsWith("invited:")) {
+      if (!emailVerified) {
+        console.warn(`[auth] refusing to bind invited row for ${email}: email not yet verified by Firebase`);
+        return null;
+      }
       await db.update(schema.users).set({ firebaseUid: uid, displayName, lastLoginAt: new Date() }).where(eq(schema.users.id, invited.id));
       row = { ...invited, firebaseUid: uid, displayName, lastLoginAt: new Date() } as typeof invited;
     }
   }
 
   if (!row) {
-    const adminExists = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.role, "admin")).get();
-    const becomeAdmin = !adminExists;
+    const bootstrapEmail = (process.env.BOOTSTRAP_ADMIN_EMAIL ?? "").trim().toLowerCase();
+    const becomeAdmin = !!bootstrapEmail && email.toLowerCase() === bootstrapEmail && emailVerified;
     const inserted = await db
       .insert(schema.users)
       .values({
@@ -85,5 +90,3 @@ export async function requireAdmin(): Promise<CurrentUser> {
   if (u.role !== "admin") throw new Error("forbidden");
   return u;
 }
-
-void and;

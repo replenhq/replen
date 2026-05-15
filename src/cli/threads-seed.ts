@@ -226,7 +226,7 @@ async function seedHandle(
     posts = pag.posts;
     via = `graphql (${pag.posts.length})`;
   } else if (!pag.ok) {
-    console.warn(`  ${handle}: graphql failed — ${pag.reason}; falling back to embedded`);
+    console.warn(`  ${handle}: graphql failed - ${pag.reason}; falling back to embedded`);
   }
   let gh = 0, inserted = 0;
   for (const p of posts) {

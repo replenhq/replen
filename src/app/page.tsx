@@ -60,7 +60,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
   }
   const projectMap = new Map<number, typeof schema.projectProfiles.$inferSelect>();
   if (projectIds.length > 0) {
-    const ps = await db.select().from(schema.projectProfiles).where(inArray(schema.projectProfiles.id, projectIds));
+    const ps = await db.select().from(schema.projectProfiles)
+      .where(and(
+        eq(schema.projectProfiles.userId, user.id),
+        inArray(schema.projectProfiles.id, projectIds),
+      ));
     for (const p of ps) projectMap.set(p.id, p);
   }
   const aliasRows = await db.select().from(schema.creatorAliases);
@@ -139,7 +143,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
       {orderedGroups.map(([slug, list]) => {
         const project = list[0].projectId ? projectMap.get(list[0].projectId) : null;
         const isGeneral = slug === "_general" || slug === "_unknown";
-        const displaySlug = slug === "_general" ? "Future awareness — keep on the radar"
+        const displaySlug = slug === "_general" ? "Future awareness · keep on the radar"
           : slug === "_unknown" ? "Unmatched"
           : slug;
         const inner = (
@@ -156,7 +160,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
             {list.map((m) => {
               const repo = repoMap.get(m.repoId);
               if (!repo) return null;
-              const writeup = (m.writeupMd ?? "").split("\n\n— — —\n")[0]?.trim() || m.summary || "";
+              const writeup = (m.writeupMd ?? "").split("\n\n- - -\n")[0]?.trim() || m.summary || "";
               const candidate = candidateByRepoUrl.get(repo.url);
               const srcKind = m.sourceKind ?? (candidate ? sourceKind(candidate.source) : null);
               return (
@@ -167,10 +171,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
                     {srcKind && <span className="tag" style={{ background: "#eef", color: "#225" }}>via {srcKind}</span>}
                     <span className="meta">{repo.stars ?? 0}★ · {repo.primaryLanguage ?? "?"} · {repo.license ?? "no license"}</span>
                     <form className="inline" action={async () => { "use server"; await setMatchFeedback(m.id, m.userFeedback === "good" ? "clear" : "good"); }}>
-                      <button title="Useful — feeds source ranking" style={{ opacity: m.userFeedback === "good" ? 1 : 0.5 }}>👍</button>
+                      <button title="Useful (feeds source ranking)" style={{ opacity: m.userFeedback === "good" ? 1 : 0.5 }}>👍</button>
                     </form>
                     <form className="inline" action={async () => { "use server"; await setMatchFeedback(m.id, m.userFeedback === "bad" ? "clear" : "bad"); }}>
-                      <button title="Not useful — feeds source ranking" style={{ opacity: m.userFeedback === "bad" ? 1 : 0.5 }}>👎</button>
+                      <button title="Not useful (feeds source ranking)" style={{ opacity: m.userFeedback === "bad" ? 1 : 0.5 }}>👎</button>
                     </form>
                     <form className="inline" action={async () => { "use server"; await setMatchStatus(m.id, "hidden"); }}>
                       <button>hide</button>

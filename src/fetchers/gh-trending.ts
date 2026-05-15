@@ -60,7 +60,7 @@ export const ghTrendingFetcher: Fetcher = {
         out.push({
           source: lang ? `gh-trending:${lang}` : "gh-trending:all",
           sourceItemId: `${owner}/${name}`,
-          title: `${owner}/${name} — ${desc}`,
+          title: `${owner}/${name} - ${desc}`,
           url: `https://github.com/${owner}/${name}`,
           githubUrl: `https://github.com/${owner}/${name}`,
           author: owner,

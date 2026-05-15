@@ -13,6 +13,7 @@ export const users = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
     lastLoginAt: integer("last_login_at", { mode: "timestamp" }),
     lastViewedAt: integer("last_viewed_at", { mode: "timestamp" }),
+    dekCiphertext: text("dek_ciphertext"),
   },
   (t) => ({
     uniqUid: uniqueIndex("uniq_user_firebase_uid").on(t.firebaseUid),
@@ -39,11 +40,13 @@ export const userSettings = sqliteTable(
     webhookUrl: text("webhook_url"),
     webhookKind: text("webhook_kind").notNull().default("generic"),
     ingestToken: text("ingest_token"),
+    ingestTokenHash: text("ingest_token_hash"),
     detectedLanguages: text("detected_languages"),
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
   (t) => ({
     uniqUser: uniqueIndex("uniq_settings_user").on(t.userId),
+    uniqIngestHash: uniqueIndex("uniq_settings_ingest_hash").on(t.ingestTokenHash),
   })
 );
 
@@ -218,6 +221,23 @@ export const creatorAliases = sqliteTable(
   (t) => ({
     uniqKindValue: uniqueIndex("uniq_creator_alias_kind_value").on(t.kind, t.value),
     idxCreator: index("idx_creator_alias_creator").on(t.creatorKey),
+  })
+);
+
+export const secretAccessLog = sqliteTable(
+  "secret_access_log",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    column: text("column").notNull(),
+    reason: text("reason").notNull(),
+    success: integer("success", { mode: "boolean" }).notNull().default(true),
+    errorMessage: text("error_message"),
+    accessedAt: integer("accessed_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxUserTime: index("idx_secret_access_user_time").on(t.userId, t.accessedAt),
+    idxReasonTime: index("idx_secret_access_reason_time").on(t.reason, t.accessedAt),
   })
 );
 

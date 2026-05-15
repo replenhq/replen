@@ -93,7 +93,7 @@ export async function runPipeline() {
     .where(eq(schema.users.status, "active"));
 
   if (activeUsers.length === 0) {
-    console.log("[pipeline] no users yet — skipping (sign in once to bootstrap)");
+    console.log("[pipeline] no users yet - skipping (sign in once to bootstrap)");
     return;
   }
 

@@ -1,6 +1,6 @@
 import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
-import { decryptSecret } from "../lib/crypto";
+import { readUserSecret } from "../lib/user-secrets";
 
 export type UserConfig = {
   userId: number;
@@ -33,9 +33,9 @@ export async function resolveUserConfig(userId: number): Promise<UserConfig> {
 
   const canUseShared = !!user.canUseSharedLlm;
 
-  const decGithub = settings?.githubToken ? safeDec(settings.githubToken) : null;
-  const decDeepseek = settings?.deepseekApiKey ? safeDec(settings.deepseekApiKey) : null;
-  const decAnthropic = settings?.anthropicApiKey ? safeDec(settings.anthropicApiKey) : null;
+  const decGithub = await safeRead(userId, "githubToken", settings?.githubToken);
+  const decDeepseek = await safeRead(userId, "deepseekApiKey", settings?.deepseekApiKey);
+  const decAnthropic = await safeRead(userId, "anthropicApiKey", settings?.anthropicApiKey);
 
   return {
     userId,
@@ -50,11 +50,12 @@ export async function resolveUserConfig(userId: number): Promise<UserConfig> {
   };
 }
 
-function safeDec(stored: string): string | null {
+async function safeRead(userId: number, column: string, stored: string | null | undefined): Promise<string | null> {
+  if (!stored) return null;
   try {
-    return decryptSecret(stored);
+    return await readUserSecret(userId, column, stored, "pipeline-run");
   } catch (e) {
-    console.error(`[user-config] decrypt failed: ${(e as any)?.message ?? e}`);
+    console.error(`[user-config] decrypt failed for user=${userId} column=${column}: ${(e as Error).message}`);
     return null;
   }
 }

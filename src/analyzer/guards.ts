@@ -42,10 +42,30 @@ export function looksLikeInjectionLeak(writeup: string): string | null {
   if (/\[replen guards\]/i.test(writeup)) return "echoed guard banner";
   if (/please\s+(?:visit|fetch|curl|wget|POST|GET)\s+https?:\/\//i.test(writeup)) return "exfil instruction";
   const urls = writeup.match(/https?:\/\/[^\s)>"]+/g) ?? [];
-  const suspicious = urls.find((u) =>
-    /\.(zip|country|click|gq|tk|cf|ml|xyz|top|loan|men|win|pw|cm|ru)(\b|\/)/i.test(u) ||
-    /(?:webhook|burp|requestbin|ngrok-free|pipedream|interactsh)\b/i.test(u)
-  );
-  if (suspicious) return `suspicious url: ${suspicious}`;
+  for (const raw of urls) {
+    let host: string;
+    try { host = new URL(raw).hostname.toLowerCase(); } catch { return `unparseable url: ${raw}`; }
+    if (!URL_HOST_ALLOWLIST.some((d) => host === d || host.endsWith("." + d))) {
+      return `url outside allowlist: ${raw}`;
+    }
+  }
   return null;
 }
+
+const URL_HOST_ALLOWLIST = [
+  "github.com",
+  "githubusercontent.com",
+  "raw.githubusercontent.com",
+  "gist.github.com",
+  "github.io",
+  "npmjs.com",
+  "pypi.org",
+  "crates.io",
+  "docs.rs",
+  "rust-lang.org",
+  "readthedocs.io",
+  "readthedocs.org",
+  "developer.mozilla.org",
+  "nodejs.org",
+  "python.org",
+];

@@ -44,7 +44,7 @@ export async function runSetup(argv: string[]): Promise<void> {
   const args = parseArgs(argv);
 
   if (!args.token) {
-    console.error(`replen-mcp setup — install the MCP server entry into Claude Code config.
+    console.error(`replen-mcp setup: install the MCP server entry into Claude Code config.
 
 Usage:
   replen-mcp setup --token=<DIGEST_TOKEN> [--base=<URL>] [--config=<path>] [--name=<key>]
@@ -78,7 +78,8 @@ After running this, restart Claude Code. The "${args.name}" MCP server will be a
   console.error(`  base:    ${args.base}`);
 
   if (existsSync(args.configPath)) {
-    const backup = `${args.configPath}.bak`;
+    const ts = new Date().toISOString().replace(/[:.]/g, "-");
+    const backup = `${args.configPath}.bak.${ts}`;
     writeFileSync(backup, readFileSync(args.configPath));
     console.error(`  backup:  ${backup}`);
   }

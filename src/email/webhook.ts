@@ -1,5 +1,6 @@
 import { db, schema } from "../db/client";
 import { and, eq, desc } from "drizzle-orm";
+import { resolveSafe, validateWebhookUrl } from "../lib/url-guard";
 
 export async function sendHighRelevanceWebhook(
   runId: number,
@@ -69,13 +70,22 @@ export async function sendHighRelevanceWebhook(
     body = { runId, matches: lines };
   }
 
-  const res = await fetch(webhookUrl, {
+  const syntactic = validateWebhookUrl(webhookUrl);
+  if (!syntactic.ok) {
+    throw new Error(`webhook URL refused: ${syntactic.error}`);
+  }
+  const safe = await resolveSafe(syntactic.url);
+  if (!safe.ok) {
+    throw new Error(`webhook URL refused: ${safe.error}`);
+  }
+
+  const res = await fetch(syntactic.url.toString(), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+    redirect: "manual",
   });
   if (!res.ok) {
-    const t = await res.text().catch(() => "");
-    throw new Error(`webhook ${res.status}: ${t.slice(0, 200)}`);
+    throw new Error(`webhook delivery failed: HTTP ${res.status}`);
   }
 }

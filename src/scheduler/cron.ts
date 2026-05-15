@@ -8,7 +8,7 @@ const agingSchedule = process.env.DIGEST_AGING_CRON ?? "30 3 * * *";
 console.log(`[cron] scheduled: pipeline=${schedule}  aging=${agingSchedule}`);
 
 cron.schedule(schedule, async () => {
-  console.log("[cron] tick — running pipeline");
+  console.log("[cron] tick - running pipeline");
   try {
     await runPipeline();
   } catch (e) {
@@ -17,7 +17,7 @@ cron.schedule(schedule, async () => {
 });
 
 cron.schedule(agingSchedule, async () => {
-  console.log("[cron] tick — archive aging hidden matches");
+  console.log("[cron] tick - archive aging hidden matches");
   try {
     const result = await archiveOldHiddenForAllUsers(90);
     console.log(`[cron] aging done: ${result.archived} archived across ${result.users} users`);

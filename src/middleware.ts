@@ -10,23 +10,34 @@ function isPublic(pathname: string) {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"));
 }
 
-const CSP_DIRECTIVES = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: https:",
-  "font-src 'self' data:",
-  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com",
-  "frame-src 'self' https://www.threads.com https://www.tiktok.com",
-  "frame-ancestors 'none'",
-  "form-action 'self'",
-  "base-uri 'self'",
-  "object-src 'none'",
-  "upgrade-insecure-requests",
-].join("; ");
+function buildCsp(nonce: string): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https:",
+    "font-src 'self' data:",
+    "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com",
+    "frame-src 'self' https://www.threads.com https://www.tiktok.com",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    "upgrade-insecure-requests",
+  ].join("; ");
+}
 
-function applySecurityHeaders(res: NextResponse): NextResponse {
-  res.headers.set("Content-Security-Policy", CSP_DIRECTIVES);
+function generateNonce(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/=+$/, "");
+}
+
+function applySecurityHeaders(res: NextResponse, nonce: string): NextResponse {
+  res.headers.set("Content-Security-Policy", buildCsp(nonce));
+  res.headers.set("x-nonce", nonce);
   res.headers.set("X-Frame-Options", "DENY");
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -35,18 +46,46 @@ function applySecurityHeaders(res: NextResponse): NextResponse {
   return res;
 }
 
+function rejectIfNotCloudflare(request: NextRequest): NextResponse | null {
+  if (process.env.REQUIRE_CLOUDFLARE !== "1") return null;
+  const path = request.nextUrl.pathname;
+  if (path === "/api/whoami" || path === "/api/healthz") return null;
+  const cfIp = request.headers.get("cf-connecting-ip");
+  if (!cfIp) {
+    return new NextResponse(null, { status: 421 });
+  }
+  const expected = process.env.CF_ORIGIN_SECRET;
+  if (expected) {
+    const got = request.headers.get("x-cf-origin-secret");
+    if (!got || got !== expected) {
+      return new NextResponse(null, { status: 421 });
+    }
+  }
+  return null;
+}
+
 export async function middleware(request: NextRequest) {
+  const reject = rejectIfNotCloudflare(request);
+  if (reject) return reject;
+
+  const nonce = generateNonce();
+  const forwardedHeaders = new Headers(request.headers);
+  forwardedHeaders.set("x-nonce", nonce);
+
   if (request.nextUrl.pathname.startsWith("/api/sync")) {
-    return applySecurityHeaders(NextResponse.next());
+    return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
   }
   if (request.nextUrl.pathname === "/api/whoami") {
-    return applySecurityHeaders(NextResponse.next());
+    return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
   }
   if (request.nextUrl.pathname.startsWith("/api/ingest")) {
-    return applySecurityHeaders(NextResponse.next());
+    return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
   }
   if (request.nextUrl.pathname.startsWith("/api/mcp/")) {
-    return applySecurityHeaders(NextResponse.next());
+    return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
+  }
+  if (request.nextUrl.pathname.startsWith("/api/cli-auth/exchange")) {
+    return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
   }
 
   return authMiddleware(request, {
@@ -54,16 +93,18 @@ export async function middleware(request: NextRequest) {
     loginPath: "/api/login",
     logoutPath: "/api/logout",
     handleValidToken: async (_tokens, headers) => {
-      return applySecurityHeaders(NextResponse.next({ request: { headers } }));
+      const merged = new Headers(headers);
+      merged.set("x-nonce", nonce);
+      return applySecurityHeaders(NextResponse.next({ request: { headers: merged } }), nonce);
     },
-    handleInvalidToken: async (reason) => {
-      if (isPublic(request.nextUrl.pathname)) return applySecurityHeaders(NextResponse.next());
-      return applySecurityHeaders(redirectToLogin(request, { path: "/login", publicPaths: PUBLIC_PATHS }));
+    handleInvalidToken: async () => {
+      if (isPublic(request.nextUrl.pathname)) return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
+      return applySecurityHeaders(redirectToLogin(request, { path: "/login", publicPaths: PUBLIC_PATHS }), nonce);
     },
     handleError: async (error) => {
       console.error("[auth middleware]", error);
-      if (isPublic(request.nextUrl.pathname)) return applySecurityHeaders(NextResponse.next());
-      return applySecurityHeaders(redirectToLogin(request, { path: "/login", publicPaths: PUBLIC_PATHS }));
+      if (isPublic(request.nextUrl.pathname)) return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
+      return applySecurityHeaders(redirectToLogin(request, { path: "/login", publicPaths: PUBLIC_PATHS }), nonce);
     },
   });
 }
