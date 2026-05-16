@@ -28,8 +28,8 @@ export function KeyboardShortcuts() {
       if (focusIdx < 0 || focusIdx >= rows.length) return null;
       const row = rows[focusIdx];
       const buttons = Array.from(row.querySelectorAll<HTMLButtonElement>("button"));
-      if (label === "star") return buttons.find((b) => /★|☆/.test(b.textContent ?? "")) ?? null;
-      if (label === "hide") return buttons.find((b) => /^hide$/i.test(b.textContent ?? "")) ?? null;
+      if (label === "star") return row.querySelector<HTMLButtonElement>("button.primary");
+      if (label === "hide") return buttons.find((b) => /\bhide\b/i.test(b.textContent ?? "")) ?? null;
       return null;
     }
 

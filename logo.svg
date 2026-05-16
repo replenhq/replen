@@ -1,4 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 130" role="img" aria-label="Replen">
+  <style>
+    :root { color: #1a1a1a; }
+    @media (prefers-color-scheme: dark) { :root { color: #fafafa; } }
+  </style>
   <defs>
     <mask id="replen-vr-mask">
       <rect width="200" height="130" fill="#fff"/>
