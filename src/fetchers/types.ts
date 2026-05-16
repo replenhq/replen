@@ -12,6 +12,7 @@ export type FetchedCandidate = {
 
 export type FetcherContext = {
   detectedLanguages?: string | null;
+  userId?: number;
 };
 
 export type Fetcher = {

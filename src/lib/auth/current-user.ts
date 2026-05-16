@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { getTokens } from "next-firebase-auth-edge/lib/next/tokens";
 import { authConfig } from "./config";
 import { db, schema } from "@/db/client";
@@ -10,7 +11,7 @@ export type CurrentUser = {
   email: string;
   displayName: string | null;
   role: "admin" | "user";
-  status: "active" | "suspended";
+  status: "active" | "pending" | "suspended";
 };
 
 export async function getCurrentUser(): Promise<CurrentUser | null> {
@@ -41,52 +42,68 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   }
 
   if (!row) {
-    const bootstrapEmail = (process.env.BOOTSTRAP_ADMIN_EMAIL ?? "").trim().toLowerCase();
-    const becomeAdmin = !!bootstrapEmail && email.toLowerCase() === bootstrapEmail && emailVerified;
-    const inserted = await db
+    const bootstrapEmail = (process.env.BOOTSTRAP_ADMIN_EMAIL ?? "").replace(/\s+/g, "").toLowerCase();
+    const matchesBootstrap = !!bootstrapEmail && email.toLowerCase() === bootstrapEmail && emailVerified;
+    await db
       .insert(schema.users)
       .values({
         firebaseUid: uid,
         email,
         displayName,
-        role: becomeAdmin ? "admin" : "user",
-        status: "active",
-        canUseSharedLlm: becomeAdmin,
+        role: matchesBootstrap ? "admin" : "user",
+        status: matchesBootstrap ? "active" : "pending",
+        canUseSharedLlm: matchesBootstrap,
         createdAt: new Date(),
         lastLoginAt: new Date(),
       })
-      .returning()
-      .get();
-    row = inserted!;
-    if (becomeAdmin) {
+      .onConflictDoNothing();
+    row = await db.select().from(schema.users).where(eq(schema.users.firebaseUid, uid)).get();
+    if (!row) {
+      const byEmail = await db.select().from(schema.users).where(eq(schema.users.email, email)).get();
+      if (byEmail) {
+        console.warn(`[auth] sign-in for ${email} with uid ${uid} conflicts with existing row (uid=${byEmail.firebaseUid}); refusing to rebind`);
+      }
+      return null;
+    }
+    if (matchesBootstrap) {
       await db.update(schema.candidates).set({ userId: row.id }).where(isNull(schema.candidates.userId));
       await db.update(schema.projectProfiles).set({ userId: row.id }).where(isNull(schema.projectProfiles.userId));
       await db.update(schema.matches).set({ userId: row.id }).where(isNull(schema.matches.userId));
       await db.update(schema.digestRuns).set({ userId: row.id }).where(isNull(schema.digestRuns.userId));
+    } else {
+      console.log(`[auth] new pending account created for ${email} (awaiting admin approval)`);
     }
   } else {
     await db.update(schema.users).set({ lastLoginAt: new Date() }).where(eq(schema.users.id, row.id));
   }
 
-  if (row.status !== "active") return null;
+  if (row.status === "suspended") return null;
   return {
     id: row.id,
     firebaseUid: row.firebaseUid,
     email: row.email,
     displayName: row.displayName,
     role: row.role as "admin" | "user",
-    status: row.status as "active" | "suspended",
+    status: row.status as "active" | "pending" | "suspended",
   };
 }
 
 export async function requireUser(): Promise<CurrentUser> {
   const u = await getCurrentUser();
   if (!u) throw new Error("unauthenticated");
+  if (u.status === "pending") redirect("/pending");
   return u;
+}
+
+export class ForbiddenError extends Error {
+  constructor(message = "forbidden") {
+    super(message);
+    this.name = "ForbiddenError";
+  }
 }
 
 export async function requireAdmin(): Promise<CurrentUser> {
   const u = await requireUser();
-  if (u.role !== "admin") throw new Error("forbidden");
+  if (u.role !== "admin") throw new ForbiddenError("admin role required");
   return u;
 }

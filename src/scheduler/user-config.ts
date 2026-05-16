@@ -5,6 +5,13 @@ import { readUserSecret } from "../lib/user-secrets";
 export type UserConfig = {
   userId: number;
   githubToken: string | undefined;
+  llmPrimaryApiKey: string | undefined;
+  llmPrimaryBaseUrl: string | undefined;
+  llmPrimaryModel: string | undefined;
+  llmSensitiveApiKey: string | undefined;
+  llmSensitiveBaseUrl: string | undefined;
+  llmSensitiveModel: string | undefined;
+  llmSensitiveWireFormat: string | undefined;
   deepseekApiKey: string | undefined;
   anthropicApiKey: string | undefined;
   threadsHandles: string;
@@ -34,14 +41,26 @@ export async function resolveUserConfig(userId: number): Promise<UserConfig> {
   const canUseShared = !!user.canUseSharedLlm;
 
   const decGithub = await safeRead(userId, "githubToken", settings?.githubToken);
+  const decPrimary = await safeRead(userId, "llmPrimaryApiKey", settings?.llmPrimaryApiKey);
+  const decSensitive = await safeRead(userId, "llmSensitiveApiKey", settings?.llmSensitiveApiKey);
   const decDeepseek = await safeRead(userId, "deepseekApiKey", settings?.deepseekApiKey);
   const decAnthropic = await safeRead(userId, "anthropicApiKey", settings?.anthropicApiKey);
+
+  const primaryKey = decPrimary || decDeepseek || (canUseShared ? process.env.LLM_PRIMARY_API_KEY ?? process.env.DEEPSEEK_API_KEY : undefined) || undefined;
+  const sensitiveKey = decSensitive || decAnthropic || (canUseShared ? process.env.LLM_SENSITIVE_API_KEY ?? process.env.ANTHROPIC_API_KEY : undefined) || undefined;
 
   return {
     userId,
     githubToken: decGithub || undefined,
-    deepseekApiKey: decDeepseek || (canUseShared ? process.env.DEEPSEEK_API_KEY : undefined) || undefined,
-    anthropicApiKey: decAnthropic || (canUseShared ? process.env.ANTHROPIC_API_KEY : undefined) || undefined,
+    llmPrimaryApiKey: primaryKey,
+    llmPrimaryBaseUrl: settings?.llmPrimaryBaseUrl || undefined,
+    llmPrimaryModel: settings?.llmPrimaryModel || undefined,
+    llmSensitiveApiKey: sensitiveKey,
+    llmSensitiveBaseUrl: settings?.llmSensitiveBaseUrl || undefined,
+    llmSensitiveModel: settings?.llmSensitiveModel || undefined,
+    llmSensitiveWireFormat: settings?.llmSensitiveWireFormat || undefined,
+    deepseekApiKey: primaryKey,
+    anthropicApiKey: sensitiveKey,
     threadsHandles: mergedThreads.join(","),
     redditSubs: mergedReddit.join(","),
     tiktokHandles: mergedTiktok.join(","),

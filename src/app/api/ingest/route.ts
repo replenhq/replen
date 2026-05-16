@@ -1,18 +1,59 @@
 import { NextResponse } from "next/server";
 import { db, schema } from "@/db/client";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import { hashIngestToken } from "@/lib/crypto";
 
+const MAX_INGESTS_PER_HOUR = 50;
+const MAX_PENDING_MANUAL = 200;
+
 export async function POST(req: Request) {
-  const token = req.headers.get("x-ingest-token");
+  const token = req.headers.get("x-ingest-token") ?? req.headers.get("x-digest-token");
   if (!token) return NextResponse.json({ ok: false, error: "missing x-ingest-token" }, { status: 401 });
 
-  const settings = await db
-    .select()
+  const row = await db
+    .select({ settings: schema.userSettings, status: schema.users.status })
     .from(schema.userSettings)
+    .innerJoin(schema.users, eq(schema.users.id, schema.userSettings.userId))
     .where(eq(schema.userSettings.ingestTokenHash, hashIngestToken(token)))
     .get();
-  if (!settings) return NextResponse.json({ ok: false, error: "invalid token" }, { status: 401 });
+  if (!row) return NextResponse.json({ ok: false, error: "invalid token" }, { status: 401 });
+  if (row.status !== "active") return NextResponse.json({ ok: false, error: "account inactive" }, { status: 403 });
+  const settings = row.settings;
+
+  const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+  const hourCount = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(schema.candidates)
+    .where(
+      and(
+        eq(schema.candidates.userId, settings.userId),
+        eq(schema.candidates.source, "manual"),
+        gte(schema.candidates.fetchedAt, hourAgo)
+      )
+    )
+    .get();
+  if ((hourCount?.n ?? 0) >= MAX_INGESTS_PER_HOUR) {
+    return NextResponse.json(
+      { ok: false, error: `rate limit: max ${MAX_INGESTS_PER_HOUR} ingests/hour` },
+      { status: 429 }
+    );
+  }
+  const pendingCount = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(schema.candidates)
+    .where(
+      and(
+        eq(schema.candidates.userId, settings.userId),
+        eq(schema.candidates.source, "manual")
+      )
+    )
+    .get();
+  if ((pendingCount?.n ?? 0) >= MAX_PENDING_MANUAL) {
+    return NextResponse.json(
+      { ok: false, error: `queue full: ${MAX_PENDING_MANUAL} manual candidates outstanding; wait for the next pipeline run` },
+      { status: 429 }
+    );
+  }
 
   let body: { url?: string; title?: string; note?: string };
   try {
@@ -61,10 +102,10 @@ export async function OPTIONS() {
   return new NextResponse(null, {
     status: 204,
     headers: {
-      "access-control-allow-origin": "*",
       "access-control-allow-methods": "POST, OPTIONS",
-      "access-control-allow-headers": "content-type, x-ingest-token",
+      "access-control-allow-headers": "content-type, x-ingest-token, x-digest-token",
       "access-control-max-age": "86400",
+      vary: "Origin",
     },
   });
 }

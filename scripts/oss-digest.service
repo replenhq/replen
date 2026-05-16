@@ -10,7 +10,14 @@ WorkingDirectory=/opt/oss-digest
 EnvironmentFile=/opt/oss-digest/.env
 Environment=NODE_ENV=production
 Environment=PORT=3030
+Environment=HOSTNAME=127.0.0.1
 Environment=GITHUB_ROOT=/opt/oss-digest/projects-mirror
+ExecStartPre=+/bin/mkdir -p /var/log/oss-digest
+ExecStartPre=+/bin/chmod 0750 /var/log/oss-digest
+ExecStartPre=+/bin/chown ubuntu:adm /var/log/oss-digest
+ExecStartPre=+/usr/bin/touch /var/log/oss-digest/web.log
+ExecStartPre=+/bin/chmod 0640 /var/log/oss-digest/web.log
+ExecStartPre=+/bin/chown ubuntu:adm /var/log/oss-digest/web.log
 ExecStart=/usr/bin/npm run start
 Restart=on-failure
 RestartSec=5

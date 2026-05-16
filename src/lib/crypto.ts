@@ -87,20 +87,30 @@ export function unwrapDek(stored: string): Buffer {
   return dek;
 }
 
+export const DEK_GENERATION_CURRENT = 1;
+
 export function encryptForUserWithDek(userId: number, dek: Buffer, plaintext: string): string {
   if (!plaintext) return plaintext;
   if (!Number.isInteger(userId) || userId <= 0) throw new Error("encryptForUserWithDek: bad userId");
-  return encryptWith(dek, plaintext, PREFIX_V2, `${userId}:`);
+  return encryptWith(dek, plaintext, PREFIX_V2, `${userId}:g${DEK_GENERATION_CURRENT}:`);
 }
 
-export function parseV2(stored: string): { userId: number; body: string } {
+export function parseV2(stored: string): { userId: number; generation: number; body: string } {
   if (!stored.startsWith(PREFIX_V2)) throw new Error("not a v2 ciphertext");
   const tail = stored.slice(PREFIX_V2.length);
   const sep = tail.indexOf(":");
   if (sep < 1) throw new Error("malformed v2 header");
   const userId = parseInt(tail.slice(0, sep), 10);
   if (!Number.isInteger(userId) || userId <= 0) throw new Error("malformed v2 userId");
-  return { userId, body: tail.slice(sep + 1) };
+  let rest = tail.slice(sep + 1);
+  let generation = 0;
+  const genMatch = /^g(\d+):/.exec(rest);
+  if (genMatch) {
+    generation = parseInt(genMatch[1], 10);
+    if (!Number.isInteger(generation) || generation < 0) throw new Error("malformed v2 generation");
+    rest = rest.slice(genMatch[0].length);
+  }
+  return { userId, generation, body: rest };
 }
 
 export function decryptWithDek(stored: string, dek: Buffer): string {

@@ -1,9 +1,49 @@
-const DEEPSEEK_BASE = (process.env.DEEPSEEK_BASE_URL ?? "https://api.deepseek.com").replace(/\/$/, "");
-const ANTHROPIC_BASE = (process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com").replace(/\/$/, "");
+import { readRunOrEnv, hasUserBaseUrlOverride } from "./run-context";
+import { resolveSafeWithPinnedDispatcher, validateWebhookUrl } from "../lib/url-guard";
+import type { Agent } from "undici";
 
-export const TRIAGE_MODEL = process.env.TRIAGE_MODEL ?? "deepseek-v4-flash";
-export const REASONING_MODEL = process.env.REASONING_MODEL ?? "deepseek-v4-flash";
-export const REASONING_MODEL_HIGH = process.env.REASONING_MODEL_HIGH ?? "claude-opus-4-7";
+function primaryBase(): string {
+  return (readRunOrEnv("llmPrimaryBaseUrl", "LLM_PRIMARY_BASE_URL", "DEEPSEEK_BASE_URL") ?? "https://api.deepseek.com").replace(/\/$/, "");
+}
+function sensitiveBase(): string {
+  return (readRunOrEnv("llmSensitiveBaseUrl", "LLM_SENSITIVE_BASE_URL", "ANTHROPIC_BASE_URL") ?? "https://api.anthropic.com").replace(/\/$/, "");
+}
+function sensitiveWire(): string {
+  return (readRunOrEnv("llmSensitiveWireFormat", "LLM_SENSITIVE_WIRE_FORMAT") ?? "anthropic").toLowerCase();
+}
+
+async function safeLlmUrl(base: string, path: string, slot: "primary" | "sensitive"): Promise<{ url: URL; dispatcher: Agent }> {
+  const target = base.replace(/\/$/, "") + path;
+  const syntactic = validateWebhookUrl(target);
+  if (!syntactic.ok) throw new Error(`refusing ${slot} LLM call: ${syntactic.error} (${target})`);
+  const pinned = await resolveSafeWithPinnedDispatcher(syntactic.url);
+  if (!pinned.ok) throw new Error(`refusing ${slot} LLM call: ${pinned.error} (${target})`);
+  return { url: pinned.url, dispatcher: pinned.dispatcher };
+}
+
+function pickApiKey(slot: "primary" | "sensitive"): string {
+  const cfgKey = slot === "primary"
+    ? readRunOrEnv("llmPrimaryApiKey")
+    : readRunOrEnv("llmSensitiveApiKey");
+  if (cfgKey) return cfgKey;
+  if (hasUserBaseUrlOverride(slot)) {
+    throw new Error(
+      `refusing to send shared ${slot} key to a user-overridden base URL — set a per-user API key on /settings to use a custom endpoint`
+    );
+  }
+  if (slot === "primary") {
+    const k = readRunOrEnv("deepseekApiKey", "LLM_PRIMARY_API_KEY", "DEEPSEEK_API_KEY");
+    if (!k) throw new Error("LLM_PRIMARY_API_KEY (or legacy DEEPSEEK_API_KEY) not set");
+    return k;
+  }
+  const k = readRunOrEnv("anthropicApiKey", "LLM_SENSITIVE_API_KEY", "ANTHROPIC_API_KEY");
+  if (!k) throw new Error("LLM_SENSITIVE_API_KEY (or legacy ANTHROPIC_API_KEY) not set; required for high-sensitivity projects");
+  return k;
+}
+
+export const TRIAGE_MODEL = process.env.TRIAGE_MODEL ?? process.env.LLM_PRIMARY_MODEL ?? "deepseek-v4-flash";
+export const REASONING_MODEL = process.env.REASONING_MODEL ?? process.env.LLM_PRIMARY_MODEL ?? "deepseek-v4-flash";
+export const REASONING_MODEL_HIGH = process.env.REASONING_MODEL_HIGH ?? process.env.LLM_SENSITIVE_MODEL ?? "claude-opus-4-7";
 
 export type Provider = "deepseek" | "anthropic";
 
@@ -89,12 +129,12 @@ export function endUsageTracking(): UsageSummary {
 }
 
 export function hasAnthropicKey(): boolean {
-  return !!process.env.ANTHROPIC_API_KEY;
+  return !!(readRunOrEnv("llmSensitiveApiKey", "LLM_SENSITIVE_API_KEY", "ANTHROPIC_API_KEY")
+    ?? readRunOrEnv("anthropicApiKey", "ANTHROPIC_API_KEY"));
 }
 
 async function deepseekCompletion(req: ChatRequest, opts: { timeoutMs?: number; retries?: number }): Promise<ChatResponse> {
-  const apiKey = process.env.DEEPSEEK_API_KEY;
-  if (!apiKey) throw new Error("DEEPSEEK_API_KEY not set");
+  const apiKey = pickApiKey("primary");
   const timeoutMs = opts.timeoutMs ?? 90_000;
   const retries = opts.retries ?? 3;
 
@@ -106,24 +146,49 @@ async function deepseekCompletion(req: ChatRequest, opts: { timeoutMs?: number; 
     response_format: req.response_format,
   };
 
+  const pinned = await safeLlmUrl(primaryBase(), "/chat/completions", "primary");
   return doWithRetry(
     () =>
-      fetch(`${DEEPSEEK_BASE}/chat/completions`, {
+      fetch(pinned.url, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
         body: JSON.stringify(body),
-      }),
-    "deepseek",
+        dispatcher: pinned.dispatcher,
+      } as any),
+    "primary",
     timeoutMs,
     retries
   );
 }
 
 async function anthropicCompletion(req: ChatRequest, opts: { timeoutMs?: number; retries?: number }): Promise<ChatResponse> {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) throw new Error("ANTHROPIC_API_KEY not set (required for high-sensitivity projects)");
+  const apiKey = pickApiKey("sensitive");
   const timeoutMs = opts.timeoutMs ?? 180_000;
   const retries = opts.retries ?? 2;
+
+  const wire = sensitiveWire();
+  if (wire === "openai-compatible" || wire === "openai") {
+    const body = {
+      model: req.model,
+      messages: req.messages,
+      max_tokens: req.max_tokens,
+      temperature: req.temperature,
+      response_format: req.response_format,
+    };
+    const pinned = await safeLlmUrl(sensitiveBase(), "/chat/completions", "sensitive");
+    return doWithRetry(
+      () =>
+        fetch(pinned.url, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify(body),
+          dispatcher: pinned.dispatcher,
+        } as any),
+      "sensitive",
+      timeoutMs,
+      retries
+    );
+  }
 
   const systemMsgs = req.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const userAssistant = req.messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
@@ -138,9 +203,10 @@ async function anthropicCompletion(req: ChatRequest, opts: { timeoutMs?: number;
     temperature: req.temperature,
   };
 
+  const pinned = await safeLlmUrl(sensitiveBase(), "/v1/messages", "sensitive");
   return doWithRetry(
     async () => {
-      const res = await fetch(`${ANTHROPIC_BASE}/v1/messages`, {
+      const res = await fetch(pinned.url, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -148,7 +214,8 @@ async function anthropicCompletion(req: ChatRequest, opts: { timeoutMs?: number;
           "anthropic-version": "2023-06-01",
         },
         body: JSON.stringify(body),
-      });
+        dispatcher: pinned.dispatcher,
+      } as any);
       if (!res.ok) return res;
       const j = (await res.json()) as any;
       const text = (j.content ?? []).map((c: any) => (c.type === "text" ? c.text : "")).join("");

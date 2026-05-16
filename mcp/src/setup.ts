@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from "fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, chmodSync } from "fs";
 import { homedir } from "os";
 import { join, dirname } from "path";
 
@@ -36,8 +36,9 @@ function readJson(path: string): Record<string, unknown> {
 function writeJsonAtomic(path: string, data: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp.${Date.now()}`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2));
+  writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
   renameSync(tmp, path);
+  try { chmodSync(path, 0o600); } catch { }
 }
 
 export async function runSetup(argv: string[]): Promise<void> {

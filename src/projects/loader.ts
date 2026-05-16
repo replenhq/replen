@@ -1,8 +1,14 @@
 import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { db, schema } from "../db/client";
 import { and, eq } from "drizzle-orm";
+
+export type DiscoverOpts = {
+  extraDocPaths?: string[];
+  extraDocsBudget?: number;
+  extraDocCharLimit?: number;
+};
 
 export type LocalProject = {
   slug: string;
@@ -32,15 +38,20 @@ const DOC_NAMES = [
 const CLAUDE_NAMES = ["CLAUDE.md", "Claude.md", "claude.md"];
 const MANIFEST_NAMES = ["package.json", "pyproject.toml", "Cargo.toml", "go.mod", "Gemfile", "requirements.txt"];
 
-export async function discoverLocalProjects(root: string): Promise<LocalProject[]> {
+export async function discoverLocalProjects(root: string, opts: DiscoverOpts = {}): Promise<LocalProject[]> {
   const entries = await readdir(root, { withFileTypes: true });
+  const extraPatterns = (opts.extraDocPaths ?? []).map((s) => s.trim()).filter(Boolean);
   const out: LocalProject[] = [];
   for (const e of entries) {
     if (!e.isDirectory()) continue;
     if (e.name.startsWith(".")) continue;
     const path = join(root, e.name);
     const docMd = await readFirstExisting(path, DOC_NAMES);
-    const claudeMd = await readFirstExisting(path, CLAUDE_NAMES);
+    const claudeMdRaw = await readFirstExisting(path, CLAUDE_NAMES);
+    const extraDocs = extraPatterns.length > 0
+      ? await collectExtraDocs(path, extraPatterns, opts.extraDocsBudget ?? 5, opts.extraDocCharLimit ?? 20_000)
+      : [];
+    const claudeMd = mergeExtraIntoClaudeMd(claudeMdRaw, extraDocs);
     const techSummary = await summarizeTech(path);
     const hasManifest = await anyExists(path, MANIFEST_NAMES);
     if (!docMd && !claudeMd && !hasManifest) continue;
@@ -58,6 +69,73 @@ export async function discoverLocalProjects(root: string): Promise<LocalProject[
     });
   }
   return out;
+}
+
+function mergeExtraIntoClaudeMd(claudeMd: string | null, extras: Array<{ path: string; content: string }>): string | null {
+  if (extras.length === 0) return claudeMd;
+  const block = extras
+    .map((d) => `\n\n# === extra-doc: ${d.path} ===\n${d.content}`)
+    .join("");
+  return (claudeMd ?? "") + block;
+}
+
+function globToRegex(glob: string): RegExp {
+  const placeholder = "\u0000";
+  const escaped = glob
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*\*/g, placeholder)
+    .replace(/\*/g, "[^/]*")
+    .replace(new RegExp(placeholder, "g"), ".*");
+  return new RegExp("^" + escaped + "$");
+}
+
+async function collectExtraDocs(
+  projectRoot: string,
+  patterns: string[],
+  perPatternCap: number,
+  charLimit: number,
+): Promise<Array<{ path: string; content: string }>> {
+  const collected: Array<{ path: string; content: string }> = [];
+  const regexes = patterns.map(globToRegex);
+  const counts: number[] = new Array(patterns.length).fill(0);
+  const seen = new Set<string>();
+  async function walk(rel: string) {
+    const abs = rel ? join(projectRoot, rel) : projectRoot;
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await readdir(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.name.startsWith(".") || e.name === "node_modules") continue;
+      const childRel = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        await walk(childRel);
+        continue;
+      }
+      if (!e.isFile()) continue;
+      for (let i = 0; i < regexes.length; i++) {
+        if (counts[i] >= perPatternCap) continue;
+        if (regexes[i].test(childRel) && !seen.has(childRel)) {
+          seen.add(childRel);
+          const absPath = resolve(projectRoot, childRel);
+          const rootWithSep = resolve(projectRoot) + sep;
+          if (!absPath.startsWith(rootWithSep) && absPath !== resolve(projectRoot)) {
+            break;
+          }
+          try {
+            const buf = await readFile(absPath, "utf8");
+            collected.push({ path: childRel, content: buf.slice(0, charLimit) });
+            counts[i]++;
+          } catch { }
+          break;
+        }
+      }
+    }
+  }
+  await walk("");
+  return collected;
 }
 
 async function readFirstExisting(dir: string, names: string[]): Promise<string | null> {
@@ -129,6 +207,7 @@ export async function upsertProjects(projects: LocalProject[], userId: number) {
       .get();
     if (existing) {
       if (existing.profileHash !== p.profileHash || existing.active !== p.active) {
+        const hashChanged = existing.profileHash !== p.profileHash;
         await db
           .update(schema.projectProfiles)
           .set({
@@ -139,6 +218,7 @@ export async function upsertProjects(projects: LocalProject[], userId: number) {
             techSummary: p.techSummary,
             profileHash: p.profileHash,
             active: p.active,
+            ...(hashChanged ? { searchKeywords: null } : {}),
             updatedAt: now,
           })
           .where(eq(schema.projectProfiles.id, existing.id));

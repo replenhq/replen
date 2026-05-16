@@ -13,7 +13,7 @@ function normalizePrivateKey(): string {
 const isProd = process.env.NODE_ENV === "production";
 
 export const authConfig = {
-  apiKey: process.env.FIREBASE_API_KEY!,
+  apiKey: (process.env.FIREBASE_API_KEY || process.env.NEXT_PUBLIC_FIREBASE_API_KEY)!,
   cookieName: "__session",
   cookieSignatureKeys: [
     process.env.COOKIE_SECRET_CURRENT!,

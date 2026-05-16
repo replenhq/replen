@@ -1,5 +1,6 @@
 import type { Fetcher, FetchedCandidate } from "./types";
 import { resolveGithubFromText, stripHtml } from "./resolve-github";
+import { readRunOrEnv } from "../analyzer/run-context";
 
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 13_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Safari/605.1.15";
@@ -86,7 +87,7 @@ function regexFallback(html: string): TTPost[] {
 export const tiktokFetcher: Fetcher = {
   name: "tiktok",
   async run() {
-    const handles = (process.env.TIKTOK_HANDLES ?? "")
+    const handles = (readRunOrEnv("tiktokHandles", "TIKTOK_HANDLES") ?? "")
       .split(",")
       .map((h) => h.trim().replace(/^@/, ""))
       .filter(Boolean);

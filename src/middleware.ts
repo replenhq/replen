@@ -56,7 +56,7 @@ function rejectIfNotCloudflare(request: NextRequest): NextResponse | null {
   }
   const expected = process.env.CF_ORIGIN_SECRET;
   if (expected) {
-    const got = request.headers.get("x-cf-origin-secret");
+    const got = request.headers.get("x-replen-edge-secret");
     if (!got || got !== expected) {
       return new NextResponse(null, { status: 421 });
     }

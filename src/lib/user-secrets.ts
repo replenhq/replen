@@ -42,6 +42,10 @@ async function getOrCreateDek(userId: number): Promise<Buffer> {
   return fresh.dek;
 }
 
+const COALESCE_WINDOW_MS = 60_000;
+type CoalesceKey = string;
+const lastSuccessAt = new Map<CoalesceKey, number>();
+
 async function logAccess(
   userId: number,
   column: string,
@@ -49,6 +53,17 @@ async function logAccess(
   success: boolean,
   errorMessage?: string,
 ): Promise<void> {
+  if (success) {
+    const key: CoalesceKey = `${userId}|${column}|${reason}`;
+    const now = Date.now();
+    const last = lastSuccessAt.get(key);
+    if (last !== undefined && now - last < COALESCE_WINDOW_MS) return;
+    lastSuccessAt.set(key, now);
+    if (lastSuccessAt.size > 1000) {
+      const cutoff = now - 5 * 60_000;
+      for (const [k, t] of lastSuccessAt) if (t < cutoff) lastSuccessAt.delete(k);
+    }
+  }
   try {
     await db.insert(schema.secretAccessLog).values({
       userId,
@@ -59,7 +74,10 @@ async function logAccess(
       accessedAt: new Date(),
     });
   } catch (e) {
-    console.error("[secret-access-log] write failed:", (e as Error).message);
+    console.error(
+      `[secret-access-log] write failed (userId=${userId} column=${column} reason=${reason} success=${success}):`,
+      (e as Error).message
+    );
   }
 }
 

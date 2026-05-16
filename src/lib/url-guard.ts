@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { Agent } from "undici";
 
 const BLOCKED_HOSTS = new Set([
   "localhost",
@@ -82,4 +83,33 @@ export async function resolveSafe(url: URL): Promise<UrlGuardResult> {
     }
   }
   return { ok: true, url };
+}
+
+export type PinnedResult =
+  | { ok: true; url: URL; dispatcher: Agent }
+  | { ok: false; error: string };
+
+export async function resolveSafeWithPinnedDispatcher(url: URL): Promise<PinnedResult> {
+  const host = url.hostname.toLowerCase();
+  if (BLOCKED_HOSTS.has(host)) return { ok: false, error: "Hostname blocked" };
+  if (isIP(host) !== 0) return { ok: false, error: "IP-literal hostnames are not allowed" };
+  let addrs: Array<{ address: string; family: number }>;
+  try {
+    addrs = await lookup(host, { all: true });
+  } catch (e) {
+    return { ok: false, error: `DNS lookup failed: ${(e as Error).message}` };
+  }
+  const pickable = addrs.filter((a) => !isPrivateAddress(a.address, a.family));
+  if (pickable.length === 0) {
+    const bad = addrs[0]?.address ?? "unknown";
+    return { ok: false, error: `Resolved address ${bad} is in a private range` };
+  }
+  const picked = pickable[0];
+  const dispatcher = new Agent({
+    connect: {
+      lookup: (_hostname, _opts, cb) =>
+        cb(null, picked.address, picked.family as 4 | 6),
+    },
+  });
+  return { ok: true, url, dispatcher };
 }
