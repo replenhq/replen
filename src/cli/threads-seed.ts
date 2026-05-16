@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { resolveGithubFromText, stripHtml } from "../fetchers/resolve-github";
 import { resolveUserConfig } from "../scheduler/user-config";
 import { parseEmbeddedPosts, type ThreadPost } from "../fetchers/threads-scrape";
+import { errorMsg } from "../lib/error-msg";
 
 const MOBILE_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
@@ -127,7 +128,7 @@ async function paginateGraphql(
         body: body.toString(),
       });
     } catch (e) {
-      return { posts: [...seen.values()], ok: false, reason: `fetch error: ${(e as any)?.message ?? e}` };
+      return { posts: [...seen.values()], ok: false, reason: `fetch error: ${errorMsg(e)}` };
     }
     if (!res.ok) {
       return { posts: [...seen.values()], ok: false, reason: `HTTP ${res.status}` };
@@ -284,7 +285,7 @@ for (const h of handles) {
     totalGh += r.gh;
     totalInserted += r.inserted;
   } catch (e) {
-    console.error(`  ${h}: failed`, (e as any)?.message ?? e);
+    console.error(`  ${h}: failed`, errorMsg(e));
   }
   await new Promise((r) => setTimeout(r, 2000));
 }

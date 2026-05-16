@@ -63,6 +63,7 @@ async function runAnalysisInner(runId: number, userId: number) {
     sensitivity: (p.sensitivity as "low" | "high") ?? "low",
     llmProvider: (p.llmProvider as "auto" | "deepseek" | "anthropic") ?? "auto",
   }));
+  const projectIdBySlug = new Map(dbProjects.map((p) => [p.slug, p.id]));
 
   const since = new Date(Date.now() - HOURS * 3600 * 1000);
   const cands = await db
@@ -188,7 +189,7 @@ async function runAnalysisInner(runId: number, userId: number) {
           pa,
           safety
         );
-        const pid = project ? await getUserProjectId(userId, project.slug) : null;
+        const pid = project ? projectIdBySlug.get(project.slug) ?? null : null;
         await db.insert(schema.matches).values({
           userId,
           repoId: repoRow.id,
@@ -266,11 +267,3 @@ async function upsertRepo(safety: SafetyReport, t: { owner: string; name: string
   return ins!;
 }
 
-async function getUserProjectId(userId: number, slug: string): Promise<number | null> {
-  const r = await db
-    .select({ id: schema.projectProfiles.id })
-    .from(schema.projectProfiles)
-    .where(and(eq(schema.projectProfiles.userId, userId), eq(schema.projectProfiles.slug, slug)))
-    .get();
-  return r?.id ?? null;
-}

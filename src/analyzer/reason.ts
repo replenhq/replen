@@ -3,6 +3,7 @@ import type { SafetyReport } from "../scanner/safety";
 import type { LocalProject } from "../projects/loader";
 import { sanitizeUntrusted, UNTRUSTED_CONTENT_RULE, looksLikeInjectionLeak } from "./guards";
 import { sanitizeMarkdown } from "../lib/markdown-sanitize";
+import { errorMsg } from "../lib/error-msg";
 
 export type ProjectAssessment = {
   projectSlug: string;
@@ -233,17 +234,19 @@ export async function reasonAboutRepo(safety: SafetyReport, projects: LocalProje
     return { oneLiner, safetyNotes: "", perProject: [] };
   }
 
-  const out: ProjectAssessment[] = [];
-  for (const slug of slugs) {
-    const project = slug === "_general" ? null : included.find((p) => p.slug === slug) ?? null;
-    if (slug !== "_general" && !project) continue;
-    try {
-      const result = await deepWriteup(safety, project, oneLiner);
-      if (result) out.push(result);
-    } catch (e) {
-      console.warn(`[deepWriteup] failed for ${slug}:`, (e as any)?.message ?? e);
-    }
-  }
+  const results = await Promise.all(
+    slugs.map(async (slug) => {
+      const project = slug === "_general" ? null : included.find((p) => p.slug === slug) ?? null;
+      if (slug !== "_general" && !project) return null;
+      try {
+        return await deepWriteup(safety, project, oneLiner);
+      } catch (e) {
+        console.warn(`[deepWriteup] failed for ${slug}:`, errorMsg(e));
+        return null;
+      }
+    })
+  );
+  const out = results.filter((r): r is ProjectAssessment => r !== null);
   return { oneLiner, safetyNotes: "", perProject: out };
 }
 

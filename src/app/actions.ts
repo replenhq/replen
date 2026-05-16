@@ -5,6 +5,7 @@ import { and, eq, isNotNull, isNull, lt } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth/current-user";
 import { readUserSecret } from "@/lib/user-secrets";
+import { errorMsg } from "@/lib/error-msg";
 import { createHandoffPR, fetchPrState } from "@/lib/github-pr";
 import { handoffBranchName, handoffFilePath, renderHandoff, sanitizePrTitle } from "@/lib/handoff-template";
 
@@ -114,7 +115,7 @@ Merge or close - either way the next handoff goes into its own PR.`;
     });
   } catch (e) {
     console.error("[createHandoff]", e);
-    return { ok: false, reason: (e as any)?.message ?? "github api error" };
+    return { ok: false, reason: errorMsg(e) || "github api error" };
   }
 
   if (result.skipped === "file_exists") {

@@ -66,6 +66,13 @@ export type ChatResponse = {
   };
 };
 
+type AnthropicMessagesResponse = {
+  id: string;
+  stop_reason?: string;
+  content?: Array<{ type: string; text?: string }>;
+  usage?: { input_tokens: number; output_tokens: number };
+};
+
 export async function chatCompletion(
   req: ChatRequest,
   opts: { timeoutMs?: number; retries?: number } = {}
@@ -217,9 +224,9 @@ async function anthropicCompletion(req: ChatRequest, opts: { timeoutMs?: number;
         dispatcher: pinned.dispatcher,
       } as any);
       if (!res.ok) return res;
-      const j = (await res.json()) as any;
-      const text = (j.content ?? []).map((c: any) => (c.type === "text" ? c.text : "")).join("");
-      const adapted = {
+      const j = (await res.json()) as AnthropicMessagesResponse;
+      const text = (j.content ?? []).map((c) => (c.type === "text" ? c.text ?? "" : "")).join("");
+      const adapted: ChatResponse = {
         id: j.id,
         choices: [
           {
