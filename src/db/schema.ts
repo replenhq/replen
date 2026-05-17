@@ -221,11 +221,29 @@ export const matches = sqliteTable(
     matchedOutcome: text("matched_outcome"),
     matchedOutcomeSource: text("matched_outcome_source"),
     matchedOutcomeConfidence: text("matched_outcome_confidence"),
+    discoveryMode: text("discovery_mode"),
+    resurfacedFromMatchId: integer("resurfaced_from_match_id"),
   },
   (t) => ({
     idxRepoProject: index("idx_match_repo_project").on(t.repoId, t.projectId),
     idxRun: index("idx_match_run").on(t.runId),
     idxUser: index("idx_match_user").on(t.userId),
+  })
+);
+
+export const resurfaceAttempts = sqliteTable(
+  "resurface_attempts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    repoId: integer("repo_id").notNull().references(() => repos.id, { onDelete: "cascade" }),
+    projectId: integer("project_id").notNull().references(() => projectProfiles.id, { onDelete: "cascade" }),
+    attemptedAt: integer("attempted_at", { mode: "timestamp" }).notNull(),
+    outcome: text("outcome").notNull(),
+  },
+  (t) => ({
+    uniqPair: uniqueIndex("uniq_resurface_attempt_pair").on(t.userId, t.repoId, t.projectId),
+    idxUserTime: index("idx_resurface_attempts_user_time").on(t.userId, t.attemptedAt),
   })
 );
 
