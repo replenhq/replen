@@ -6,6 +6,8 @@ import { sendDigestEmail } from "../email/send";
 import { sendHighRelevanceWebhook } from "../email/webhook";
 import { resolveUserConfig, type UserConfig } from "./user-config";
 import { beginUsageTracking, endUsageTracking, LlmQuotaError } from "../analyzer/llm";
+import { generateProjectSummary, needsRegeneration, PROMPT_VERSION } from "../projects/summarize";
+import { assessDocSparsity } from "../projects/self-improvement";
 import { totalCostUsd } from "../lib/pricing";
 import { recordEvent } from "./events";
 
@@ -100,6 +102,9 @@ async function executePipeline(
     candidatesFound = fetched.inserted;
     void recordEvent(runId, userId, "fetch_done", `Fetched ${fetched.inserted} new candidates (${fetched.total} total seen)`);
     const analysis = await runAnalysis(runId, userId, cfg);
+    await refreshStaleProjectSummaries(runId, userId).catch((e) =>
+      console.warn(`[pipeline] user=${userId} summary refresh failed:`, e),
+    );
     reposAnalyzed = analysis.reposAnalyzed;
     matchesCreated = analysis.matchesCreated;
     emailSent = await sendDigestEmail(runId, userId, cfg);
@@ -173,6 +178,65 @@ export async function runPipeline() {
     }
   });
   await Promise.all(workers);
+}
+
+async function refreshStaleProjectSummaries(runId: number, userId: number): Promise<void> {
+  const projects = await db
+    .select()
+    .from(schema.projectProfiles)
+    .where(and(eq(schema.projectProfiles.userId, userId), eq(schema.projectProfiles.active, true)));
+  if (projects.length === 0) return;
+
+  const SUMMARY_CONCURRENCY = 3;
+  let cursor = 0;
+  const refreshOne = async () => {
+    while (cursor < projects.length) {
+      const idx = cursor++;
+      const p = projects[idx];
+      const decision = needsRegeneration({
+        summaryJson: p.summaryJson ?? null,
+        summaryHash: p.summaryHash ?? null,
+        summaryGeneratedAt: p.summaryGeneratedAt ?? null,
+        summaryPromptVersion: p.summaryPromptVersion ?? null,
+        currentProfileHash: p.profileHash,
+      });
+      const sparsity = assessDocSparsity(p);
+      if (sparsity.sparse) {
+        void recordEvent(
+          runId,
+          userId,
+          "skip",
+          `Sparse docs in ${p.slug} — ${sparsity.reasons.join("; ")}. Open a docs PR on /projects/${p.slug}.`,
+        );
+      }
+      if (!decision.regen) continue;
+      void recordEvent(runId, userId, "scan", `Refreshing project context for ${p.slug} (${decision.reason})`);
+      try {
+        const summary = await generateProjectSummary({
+          name: p.name,
+          slug: p.slug,
+          readmeMd: p.readmeMd,
+          claudeMd: p.claudeMd,
+          techSummary: p.techSummary,
+        });
+        if (!summary) continue;
+        await db
+          .update(schema.projectProfiles)
+          .set({
+            summaryJson: JSON.stringify(summary),
+            summaryHash: p.profileHash,
+            summaryGeneratedAt: new Date(),
+            summaryPromptVersion: PROMPT_VERSION,
+          })
+          .where(eq(schema.projectProfiles.id, p.id));
+      } catch (e) {
+        console.warn(`[pipeline] user=${userId} summary refresh for ${p.slug} failed:`, e);
+      }
+    }
+  };
+  await Promise.allSettled(
+    Array.from({ length: Math.min(SUMMARY_CONCURRENCY, projects.length) }, () => refreshOne()),
+  );
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
