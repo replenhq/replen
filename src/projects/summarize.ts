@@ -1,0 +1,223 @@
+import { chatCompletion, TRIAGE_MODEL } from "../analyzer/llm";
+
+export const PROMPT_VERSION = "1";
+
+export const STALENESS_MS = 3 * 24 * 60 * 60 * 1000;
+
+export type OutcomeGoal = {
+  statement: string;
+  source: "user" | "inferred";
+  confidence: "high" | "medium" | "low";
+};
+
+export type CrossRepoDep = {
+  direction: "consumes_from" | "feeds_into";
+  target: string;
+  description: string;
+};
+
+export type LanguageHardConstraint = {
+  capability: string;
+  allowedLanguages: string[];
+};
+
+export type ProjectSummary = {
+  purpose: string;
+
+  keyCapabilities: string[];
+
+  currentTech: Record<string, string>;
+
+  outcomeGoals: OutcomeGoal[];
+
+  crossRepoDependencies: CrossRepoDep[];
+
+  languageSignals: {
+    hardConstraints: LanguageHardConstraint[];
+    detected: string[];
+  };
+
+  generatedAt: string;
+  sourceFiles: string[];
+  llmModel: string;
+  promptVersion: string;
+};
+
+export type SummarizeInput = {
+  name: string;
+  slug: string;
+  readmeMd: string | null;
+  claudeMd: string | null;
+  techSummary: string | null;
+};
+
+const PER_FILE_CHARS = 8000;
+const TOTAL_INPUT_CHARS = 24000;
+
+const SYSTEM_PROMPT = `You extract a structured summary of a software project so that another
+system (replen) can later find tools and libraries that would improve the
+project's outcomes.
+
+Your job is CONTEXT, not RECOMMENDATIONS:
+- Describe what the project is for, what it does, what outcomes the author
+  cares about, and any genuine technical constraints.
+- Do NOT suggest tools, libraries, or improvements. That's a separate step.
+- Do NOT identify gaps. That's a separate step.
+
+Rules:
+- If the user has stated an outcome verbatim in their docs (e.g. "I want
+  faster scrapes"), lift it word-for-word. Mark it source="user", confidence="high".
+- If you infer an outcome that wasn't stated, mark source="inferred" and
+  self-rate confidence based on how clearly the docs support it.
+- Language is a SOFT signal. Only list a hardConstraint when the runtime
+  GENUINELY forces a language (e.g. "browser-runtime UI code must compile
+  to JavaScript"). Backend services, data pipelines, scrapers, ML inference
+  — none of these are hard language constraints.
+- currentTech is descriptive context, never used as a filter for what to
+  recommend. A TypeScript project can absolutely use a Python tool via a
+  sidecar process.
+- If the docs are sparse, the summary should be sparse. Don't pad. Don't
+  invent capabilities or outcomes that aren't grounded in the input.
+
+Output JSON only. No prose before or after. Schema:
+{
+  "purpose": "string (1 sentence + 2-4 sentence elaboration)",
+  "keyCapabilities": ["3-8 short noun phrases"],
+  "currentTech": { "web": "...", "scraping": "...", ... },
+  "outcomeGoals": [
+    { "statement": "...", "source": "user" | "inferred", "confidence": "high" | "medium" | "low" }
+  ],
+  "crossRepoDependencies": [
+    { "direction": "consumes_from" | "feeds_into", "target": "...", "description": "..." }
+  ],
+  "languageSignals": {
+    "hardConstraints": [{ "capability": "...", "allowedLanguages": ["..."] }],
+    "detected": ["..."]
+  }
+}`;
+
+function buildUserPrompt(input: SummarizeInput): string {
+  const parts: string[] = [`Project: ${input.name} (slug: ${input.slug})`];
+  const claudeMd = (input.claudeMd ?? "").slice(0, PER_FILE_CHARS);
+  const readmeMd = (input.readmeMd ?? "").slice(0, PER_FILE_CHARS);
+  const techSummary = (input.techSummary ?? "").slice(0, 2000);
+  if (claudeMd) parts.push(`\n--- CLAUDE.md ---\n${claudeMd}`);
+  if (readmeMd) parts.push(`\n--- README.md ---\n${readmeMd}`);
+  if (techSummary) parts.push(`\n--- techSummary (manifest digest) ---\n${techSummary}`);
+  const joined = parts.join("\n");
+  return joined.length > TOTAL_INPUT_CHARS ? joined.slice(0, TOTAL_INPUT_CHARS) : joined;
+}
+
+function coerceSummary(raw: unknown, model: string, sourceFiles: string[]): ProjectSummary {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const langSig = (o.languageSignals ?? {}) as Record<string, unknown>;
+  return {
+    purpose: typeof o.purpose === "string" ? o.purpose : "",
+    keyCapabilities: Array.isArray(o.keyCapabilities) ? o.keyCapabilities.filter((s): s is string => typeof s === "string") : [],
+    currentTech: (o.currentTech && typeof o.currentTech === "object" && !Array.isArray(o.currentTech))
+      ? Object.fromEntries(
+          Object.entries(o.currentTech as Record<string, unknown>).filter(([, v]) => typeof v === "string"),
+        ) as Record<string, string>
+      : {},
+    outcomeGoals: Array.isArray(o.outcomeGoals)
+      ? o.outcomeGoals
+          .map((g) => {
+            const gg = (g ?? {}) as Record<string, unknown>;
+            const statement = typeof gg.statement === "string" ? gg.statement : null;
+            if (!statement) return null;
+            const source = gg.source === "user" ? "user" : "inferred";
+            const confRaw = gg.confidence;
+            const confidence: "high" | "medium" | "low" =
+              source === "user" ? "high" :
+              confRaw === "high" || confRaw === "medium" || confRaw === "low" ? confRaw : "medium";
+            return { statement, source, confidence } as OutcomeGoal;
+          })
+          .filter((g): g is OutcomeGoal => g !== null)
+      : [],
+    crossRepoDependencies: Array.isArray(o.crossRepoDependencies)
+      ? o.crossRepoDependencies
+          .map((d) => {
+            const dd = (d ?? {}) as Record<string, unknown>;
+            const direction = dd.direction === "feeds_into" ? "feeds_into" : "consumes_from";
+            const target = typeof dd.target === "string" ? dd.target : null;
+            const description = typeof dd.description === "string" ? dd.description : "";
+            if (!target) return null;
+            return { direction, target, description } as CrossRepoDep;
+          })
+          .filter((d): d is CrossRepoDep => d !== null)
+      : [],
+    languageSignals: {
+      hardConstraints: Array.isArray(langSig.hardConstraints)
+        ? langSig.hardConstraints
+            .map((c) => {
+              const cc = (c ?? {}) as Record<string, unknown>;
+              const capability = typeof cc.capability === "string" ? cc.capability : null;
+              const allowed = Array.isArray(cc.allowedLanguages)
+                ? cc.allowedLanguages.filter((s): s is string => typeof s === "string")
+                : [];
+              if (!capability || allowed.length === 0) return null;
+              return { capability, allowedLanguages: allowed } as LanguageHardConstraint;
+            })
+            .filter((c): c is LanguageHardConstraint => c !== null)
+        : [],
+      detected: Array.isArray(langSig.detected)
+        ? langSig.detected.filter((s): s is string => typeof s === "string")
+        : [],
+    },
+    generatedAt: new Date().toISOString(),
+    sourceFiles,
+    llmModel: model,
+    promptVersion: PROMPT_VERSION,
+  };
+}
+
+export async function generateProjectSummary(input: SummarizeInput): Promise<ProjectSummary | null> {
+  if (!input.claudeMd && !input.readmeMd && !input.techSummary) {
+    return null;
+  }
+  const sourceFiles = [
+    input.claudeMd ? "CLAUDE.md" : null,
+    input.readmeMd ? "README.md" : null,
+    input.techSummary ? "techSummary" : null,
+  ].filter((s): s is string => s !== null);
+
+  const model = TRIAGE_MODEL;
+  const res = await chatCompletion(
+    {
+      model,
+      messages: [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: buildUserPrompt(input) },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.2,
+      max_tokens: 2000,
+    },
+    { timeoutMs: 60_000, retries: 1 },
+  );
+  const text = res.choices?.[0]?.message?.content ?? "{}";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    console.warn(`[summarize] ${input.slug} returned non-JSON: ${(e as Error).message}; sample: ${text.slice(0, 200)}`);
+    return null;
+  }
+  return coerceSummary(parsed, model, sourceFiles);
+}
+
+export function needsRegeneration(args: {
+  summaryJson: string | null;
+  summaryHash: string | null;
+  summaryGeneratedAt: Date | null;
+  summaryPromptVersion: string | null;
+  currentProfileHash: string;
+}): { regen: boolean; reason: string } {
+  if (!args.summaryJson) return { regen: true, reason: "no-summary" };
+  if (args.summaryHash !== args.currentProfileHash) return { regen: true, reason: "profile-hash-changed" };
+  if (args.summaryPromptVersion !== PROMPT_VERSION) return { regen: true, reason: "prompt-version-bumped" };
+  if (!args.summaryGeneratedAt) return { regen: true, reason: "no-timestamp" };
+  const ageMs = Date.now() - args.summaryGeneratedAt.getTime();
+  if (ageMs > STALENESS_MS) return { regen: true, reason: `older-than-${Math.floor(STALENESS_MS / 86400000)}d` };
+  return { regen: false, reason: "fresh" };
+}
