@@ -250,6 +250,21 @@ export const secretAccessLog = sqliteTable(
   })
 );
 
+export const pipelineEvents = sqliteTable(
+  "pipeline_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    runId: integer("run_id").notNull(),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    kind: text("kind").notNull(),
+    message: text("message").notNull(),
+  },
+  (t) => ({
+    idxRunTime: index("idx_pipeline_events_run_time").on(t.runId, t.createdAt),
+  })
+);
+
 export const digestRuns = sqliteTable(
   "digest_runs",
   {

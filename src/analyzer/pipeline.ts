@@ -8,6 +8,7 @@ import { shouldSkip as shouldSkipBigCo } from "../fetchers/big-co";
 import { getSourceQualityWeights, sourceKind as sourceKindOf, sourceRank } from "../lib/source-rank";
 import type { UserConfig } from "../scheduler/user-config";
 import { withRunConfig } from "./run-context";
+import { recordEvent } from "../scheduler/events";
 
 const HOURS = 36;
 
@@ -125,7 +126,12 @@ async function runAnalysisInner(runId: number, userId: number) {
   let reposAnalyzed = 0;
   let matchesCreated = 0;
 
-  for (const t of targets) {
+  const REPO_CONCURRENCY = Number(process.env.ANALYZER_REPO_CONCURRENCY) || 4;
+
+  async function processTarget(t: typeof targets[number]) {
+    const label = `${t.owner}/${t.name}`;
+    void recordEvent(runId, userId, "scan", `Scanning ${label}`);
+
     const existing = await db
       .select()
       .from(schema.repos)
@@ -139,16 +145,22 @@ async function runAnalysisInner(runId: number, userId: number) {
         .where(and(eq(schema.matches.repoId, existing.id), eq(schema.matches.userId, userId)))
         .orderBy(desc(schema.matches.createdAt))
         .get();
-      if (recentMatch && +recentMatch.createdAt > oneDayAgo) continue;
+      if (recentMatch && +recentMatch.createdAt > oneDayAgo) {
+        void recordEvent(runId, userId, "skip", `Already analysed today: ${label}`);
+        return;
+      }
     }
 
     try {
       const safety = await scanRepo(t.owner, t.name);
-      if (!safety) continue;
+      if (!safety) {
+        void recordEvent(runId, userId, "skip", `Scan failed: ${label}`);
+        return;
+      }
       const verdict = shouldSkipBigCo(safety.meta.owner, safety.meta.stars);
       if (verdict.skip) {
-        console.log(`[pipeline] skip ${safety.meta.owner}/${safety.meta.name}: ${verdict.reason}`);
-        continue;
+        void recordEvent(runId, userId, "skip", `Skipped ${label} — ${verdict.reason}`);
+        return;
       }
       reposAnalyzed++;
 
@@ -170,10 +182,11 @@ async function runAnalysisInner(runId: number, userId: number) {
 
       const t1 = await triage(safety);
       if (!t1.shouldReason) {
-        console.log(`[triage] skip ${t.owner}/${t.name} - ${t1.oneLiner}`);
-        continue;
+        void recordEvent(runId, userId, "triage_skip", `Triaged ${label} → skip: ${t1.oneLiner}`);
+        return;
       }
 
+      void recordEvent(runId, userId, "reason", `Reasoning about ${label} against ${projectsForReasoning.length} projects`);
       const reasoning = await reasonAboutRepo(safety, projectsForReasoning);
 
       for (const pa of reasoning.perProject) {
@@ -208,11 +221,31 @@ async function runAnalysisInner(runId: number, userId: number) {
           sourceKind: bestSourceByKey.get(t.key) ?? null,
         });
         matchesCreated++;
+        const projSlug = project?.slug ?? "_general";
+        void recordEvent(
+          runId,
+          userId,
+          "match",
+          `Match: ${label} → ${projSlug} (${pa.relevance} · ${pa.relevanceScore ?? "—"})`
+        );
       }
     } catch (e) {
       console.error(`[analyze] ${t.owner}/${t.name} failed`, e);
+      void recordEvent(runId, userId, "error", `Failed: ${t.owner}/${t.name}`);
     }
   }
+
+  let cursor = 0;
+  const workers: Promise<void>[] = [];
+  for (let i = 0; i < Math.min(REPO_CONCURRENCY, targets.length); i++) {
+    workers.push((async () => {
+      while (cursor < targets.length) {
+        const idx = cursor++;
+        await processTarget(targets[idx]);
+      }
+    })());
+  }
+  await Promise.all(workers);
 
   return { reposAnalyzed, matchesCreated };
 }
