@@ -8,6 +8,7 @@ import { LocalTime } from "@/components/LocalTime";
 import { Icon } from "@/components/Icons";
 import { LivePipelineStatus } from "@/components/LivePipelineStatus";
 import { RefreshButton } from "@/components/RefreshButton";
+import { formatTimestampToMinute } from "@/lib/format-date";
 
 export const dynamic = "force-dynamic";
 
@@ -131,12 +132,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
     .get();
 
   const latestRun = await db
-    .select({ id: schema.digestRuns.id, pausedReason: schema.digestRuns.pausedReason })
+    .select({ id: schema.digestRuns.id, pausedReason: schema.digestRuns.pausedReason, finishedAt: schema.digestRuns.finishedAt })
     .from(schema.digestRuns)
     .where(and(eq(schema.digestRuns.userId, user.id), isNotNull(schema.digestRuns.finishedAt)))
     .orderBy(desc(schema.digestRuns.id))
     .get();
   const quotaSlot = parseQuotaReason(latestRun?.pausedReason ?? null);
+  const lastRunAt = latestRun?.finishedAt ?? null;
 
   const groups = new Map<string, typeof matches>();
   for (const m of matches) {
@@ -156,10 +158,17 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
   return (
     <>
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
-        <h1 style={{ margin: 0, flex: 1 }}>Today&apos;s digest</h1>
-        <form action={runPipelineNow}>
-          <RefreshButton inFlightAt={inFlightRun?.startedAt?.toISOString() ?? null} />
-        </form>
+        <h1 style={{ margin: 0, flex: 1 }}>Your feed</h1>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
+          <form action={runPipelineNow}>
+            <RefreshButton inFlightAt={inFlightRun?.startedAt?.toISOString() ?? null} />
+          </form>
+          <div className="meta" style={{ fontSize: 12 }}>
+            {lastRunAt
+              ? `Last run: ${formatTimestampToMinute(lastRunAt)}`
+              : "No runs yet"}
+          </div>
+        </div>
       </div>
       <LivePipelineStatus
         initial={{
