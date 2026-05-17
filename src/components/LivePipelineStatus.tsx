@@ -60,6 +60,7 @@ export function LivePipelineStatus({ initial }: { initial: Status }) {
       } catch {
       }
     };
+    void tick();
     const id = setInterval(tick, POLL_MS);
     return () => {
       cancelled = true;

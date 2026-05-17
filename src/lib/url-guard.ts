@@ -107,8 +107,16 @@ export async function resolveSafeWithPinnedDispatcher(url: URL): Promise<PinnedR
   const picked = pickable[0];
   const dispatcher = new Agent({
     connect: {
-      lookup: (_hostname, _opts, cb) =>
-        cb(null, picked.address, picked.family as 4 | 6),
+      lookup: (_hostname, opts, cb) => {
+        if ((opts as { all?: boolean } | null | undefined)?.all) {
+          (cb as (err: NodeJS.ErrnoException | null, addresses: Array<{ address: string; family: number }>) => void)(
+            null,
+            [{ address: picked.address, family: picked.family }],
+          );
+        } else {
+          cb(null, picked.address, picked.family as 4 | 6);
+        }
+      },
     },
   });
   return { ok: true, url, dispatcher };

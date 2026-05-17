@@ -19,6 +19,7 @@ function langToSlug(lang: string): string {
 const FALLBACK_LANGS = ["typescript", "python", "rust", "go"];
 const PER_LANG_CAP = parseInt(process.env.GH_TRENDING_PER_LANG ?? "8", 10);
 const MAX_LANGS = 5;
+const WINDOWS = ["daily", "weekly", "monthly"] as const;
 
 export const ghTrendingFetcher: Fetcher = {
   name: "gh-trending",
@@ -34,42 +35,94 @@ export const ghTrendingFetcher: Fetcher = {
 
     const out: FetchedCandidate[] = [];
     for (const lang of langs) {
-      const url = `https://github.com/trending/${lang}?since=daily`;
-      const res = await fetch(url, { headers: { "user-agent": "replen/0.1" } });
-      if (!res.ok) {
-        console.warn(`[gh-trending] ${lang || "all"} -> ${res.status}`);
-        continue;
-      }
-      const html = await res.text();
-      const $ = cheerio.load(html);
-      let kept = 0;
-      $("article.Box-row").each((_, el) => {
-        if (kept >= PER_LANG_CAP) return;
-        const repoPath = $(el).find("h2 a").attr("href")?.trim();
-        if (!repoPath) return;
-        const [, owner, name] = repoPath.split("/");
-        if (!owner || !name) return;
-        const desc = $(el).find("p").first().text().trim();
-        const starsText = $(el).find("a.Link--muted").first().text().trim();
-        const stars = parseInt(starsText.replace(/[^\d]/g, ""), 10) || null;
-        const verdict = shouldSkip(owner, stars);
-        if (verdict.skip) {
-          console.log(`[gh-trending] skip ${owner}/${name}: ${verdict.reason}`);
-          return;
+      const perWindow = await Promise.all(
+        WINDOWS.map(async (since) => {
+          const url = `https://github.com/trending/${lang}?since=${since}`;
+          const res = await fetch(url, { headers: { "user-agent": "replen/0.1" } });
+          if (!res.ok) {
+            console.warn(`[gh-trending] ${lang || "all"}/${since} -> ${res.status}`);
+            return [] as Array<{ owner: string; name: string; desc: string; stars: number | null }>;
+          }
+          const html = await res.text();
+          const $ = cheerio.load(html);
+          const rows: Array<{ owner: string; name: string; desc: string; stars: number | null }> = [];
+          $("article.Box-row").each((_, el) => {
+            const repoPath = $(el).find("h2 a").attr("href")?.trim();
+            if (!repoPath) return;
+            const [, owner, name] = repoPath.split("/");
+            if (!owner || !name) return;
+            const desc = $(el).find("p").first().text().trim();
+            const starsText = $(el).find("a.Link--muted").first().text().trim();
+            const stars = parseInt(starsText.replace(/[^\d]/g, ""), 10) || null;
+            rows.push({ owner, name, desc, stars });
+          });
+          return rows;
+        }),
+      );
+
+      type Entry = { owner: string; name: string; desc: string; stars: number | null; windows: Set<string> };
+      const byKey = new Map<string, Entry>();
+      WINDOWS.forEach((since, idx) => {
+        for (const r of perWindow[idx]) {
+          const key = `${r.owner}/${r.name}`;
+          const existing = byKey.get(key);
+          if (existing) {
+            existing.windows.add(since);
+          } else {
+            byKey.set(key, { ...r, windows: new Set([since]) });
+          }
         }
+      });
+
+      const scored: Array<{ entry: Entry; score: number }> = [];
+      for (const entry of byKey.values()) {
+        const verdict = shouldSkip(entry.owner, entry.stars);
+        if (verdict.skip) {
+          console.log(`[gh-trending] skip ${entry.owner}/${entry.name}: ${verdict.reason}`);
+          continue;
+        }
+        const hasD = entry.windows.has("daily");
+        const hasW = entry.windows.has("weekly");
+        const hasM = entry.windows.has("monthly");
+        let score = 0;
+        if (hasD && hasW && hasM) score = 4;
+        else if (hasW && hasM) score = 3;
+        else if (hasM) score = 2;
+        else if (hasW) score = 2;
+        else if (hasD) score = 1;
+        scored.push({ entry, score });
+      }
+
+      scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return (b.entry.stars ?? 0) - (a.entry.stars ?? 0);
+      });
+
+      const picked = scored.slice(0, PER_LANG_CAP);
+      for (const { entry, score } of picked) {
         out.push({
           source: lang ? `gh-trending:${lang}` : "gh-trending:all",
-          sourceItemId: `${owner}/${name}`,
-          title: `${owner}/${name} - ${desc}`,
-          url: `https://github.com/${owner}/${name}`,
-          githubUrl: `https://github.com/${owner}/${name}`,
-          author: owner,
-          score: stars,
+          sourceItemId: `${entry.owner}/${entry.name}`,
+          title: `${entry.owner}/${entry.name} - ${entry.desc}`,
+          url: `https://github.com/${entry.owner}/${entry.name}`,
+          githubUrl: `https://github.com/${entry.owner}/${entry.name}`,
+          author: entry.owner,
+          score: entry.stars,
           postedAt: new Date(),
-          raw: { owner, name, desc, stars, lang },
+          raw: {
+            owner: entry.owner,
+            name: entry.name,
+            desc: entry.desc,
+            stars: entry.stars,
+            lang,
+            windows: [...entry.windows].sort(),
+            membershipScore: score,
+          },
         });
-        kept++;
-      });
+      }
+      console.log(
+        `[gh-trending] ${lang || "all"}: ${byKey.size} unique across ${WINDOWS.length} windows, kept top ${picked.length}`,
+      );
     }
     return out;
   },
