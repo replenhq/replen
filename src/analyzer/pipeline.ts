@@ -9,6 +9,7 @@ import { getSourceQualityWeights, sourceKind as sourceKindOf, sourceRank } from 
 import type { UserConfig } from "../scheduler/user-config";
 import { withRunConfig } from "./run-context";
 import { recordEvent } from "../scheduler/events";
+import { LlmQuotaError } from "./llm";
 
 const HOURS = 36;
 
@@ -125,6 +126,7 @@ async function runAnalysisInner(runId: number, userId: number) {
 
   let reposAnalyzed = 0;
   let matchesCreated = 0;
+  let abortReason: LlmQuotaError | null = null;
 
   const REPO_CONCURRENCY = Number(process.env.ANALYZER_REPO_CONCURRENCY) || 4;
 
@@ -230,6 +232,10 @@ async function runAnalysisInner(runId: number, userId: number) {
         );
       }
     } catch (e) {
+      if (e instanceof LlmQuotaError) {
+        abortReason = e;
+        throw e;
+      }
       console.error(`[analyze] ${t.owner}/${t.name} failed`, e);
       void recordEvent(runId, userId, "error", `Failed: ${t.owner}/${t.name}`);
     }
@@ -240,12 +246,17 @@ async function runAnalysisInner(runId: number, userId: number) {
   for (let i = 0; i < Math.min(REPO_CONCURRENCY, targets.length); i++) {
     workers.push((async () => {
       while (cursor < targets.length) {
+        if (abortReason) return;
         const idx = cursor++;
-        await processTarget(targets[idx]);
+        try {
+          await processTarget(targets[idx]);
+        } catch {
+        }
       }
     })());
   }
-  await Promise.all(workers);
+  await Promise.allSettled(workers);
+  if (abortReason) throw abortReason;
 
   return { reposAnalyzed, matchesCreated };
 }
