@@ -12,7 +12,33 @@ type Tool = {
 
 const TOOLS: Tool[] = [
   {
-    name: "digest_today",
+    name: "replen_help",
+    description: "List every replen MCP tool available in this session with one-line descriptions and example invocations. Call this when the user types /replen or asks 'what can replen do' / 'what commands do I have'.",
+    inputSchema: { type: "object", properties: {} },
+    handler: async () => {
+      const lines = [
+        "Replen MCP — available tools:",
+        "",
+        "  replen_today      List matches from the last N days (default 2). Filter by relevance / project.",
+        "  replen_search     Full-text search across all your prior matches.",
+        "  replen_starred    Starred matches with handoff-PR status (awaiting / open-pr / merged).",
+        "  replen_analyze    Pull raw README + repo meta + your project profiles for one repo.",
+        "  replen_handoff    Open a handoff PR in the matched project's own repo (requires matchId).",
+        "  replen_feedback   Record good / bad / clear / star / unstar / hide on a match.",
+        "  replen_run        Trigger a fresh pipeline run. Rate-limited (1 per 60s).",
+        "  replen_status     Live progress of the current/most-recent run + event tail.",
+        "",
+        "Common flows:",
+        "  • Morning triage:    'use replen to triage today'  (or /replen-triage)",
+        "  • Fresh refresh:     replen_run, then poll replen_status until done, then replen_today",
+        "  • Quick brief:       replen_analyze({ owner, name })",
+        "  • Open handoff PR:   replen_handoff({ matchId })",
+      ];
+      return lines.join("\n");
+    },
+  },
+  {
+    name: "replen_today",
     description: "List matches from replen, the AI that asks 'can we do this better?' on your codebase. Returns repos surfaced in the last N days, scored against your project profiles with an adopt/port/skip verdict. Use this to answer 'what could make my project sharper today' or 'anything for <project-name> this week'.",
     inputSchema: {
       type: "object",
@@ -37,8 +63,8 @@ const TOOLS: Tool[] = [
     },
   },
   {
-    name: "digest_search",
-    description: "Full-text search across your digest history (writeups, repo metadata, personal notes). Use when the user asks about a repo / topic they've seen before but doesn't remember when.",
+    name: "replen_search",
+    description: "Full-text search across your replen history (writeups, repo metadata, personal notes). Use when the user asks about a repo / topic they've seen before but doesn't remember when.",
     inputSchema: {
       type: "object",
       properties: { q: { type: "string", description: "Search query (min 2 chars)" } },
@@ -51,7 +77,7 @@ const TOOLS: Tool[] = [
     },
   },
   {
-    name: "digest_starred",
+    name: "replen_starred",
     description: "List all starred matches with their handoff status (awaiting / open-pr / integrated). Use to triage what to integrate next.",
     inputSchema: { type: "object", properties: {} },
     handler: async (cfg) => {
@@ -60,11 +86,11 @@ const TOOLS: Tool[] = [
     },
   },
   {
-    name: "digest_analyze_repo",
+    name: "replen_analyze",
     description:
       "Pull raw signals (README, GitHub metadata, your project profiles) for a specific repo so you can judge fit against the codebase you have open. " +
       "Returns: repo meta, README markdown, the user's project techSummaries, plus any existing match writeup. " +
-      "Does NOT run the digest LLM pipeline; that's intentional, you have more context than it does.",
+      "Does NOT run the replen LLM pipeline; that's intentional, you have more context than it does.",
     inputSchema: {
       type: "object",
       properties: {
@@ -80,14 +106,14 @@ const TOOLS: Tool[] = [
     },
   },
   {
-    name: "digest_create_handoff",
+    name: "replen_handoff",
     description:
       "Open a handoff PR in the user's own project repo, adding .digest/handoffs/<repo>-<date>.md describing why the matched OSS surfaced and prompting the agent to evaluate it. " +
       "Requires the match to be starred and the project's github_full_name to be set on /projects. " +
       "After this, you can clone the project, check out the new branch, read the handoff, and start integrating.",
     inputSchema: {
       type: "object",
-      properties: { matchId: { type: "number", description: "Match ID from digest_today / digest_starred" } },
+      properties: { matchId: { type: "number", description: "Match ID from replen_today / replen_starred" } },
       required: ["matchId"],
     },
     handler: async (cfg, args) => {
@@ -97,7 +123,36 @@ const TOOLS: Tool[] = [
     },
   },
   {
-    name: "digest_feedback",
+    name: "replen_run",
+    description:
+      "Trigger a fresh replen pipeline run for the authenticated user. Same as the web app's refresh button: fetches new candidates, scores them against your project profiles, and writes matches. " +
+      "Returns immediately with status='started'; use replen_status to watch progress. " +
+      "Rate-limited: returns status='in_flight' (409) if a run is already going, or status='rate_limited' (429) if one finished < 60s ago.",
+    inputSchema: { type: "object", properties: {} },
+    handler: async (cfg) => {
+      const data = await apiPost(cfg, "/api/mcp/run-now", {});
+      return JSON.stringify(data, null, 2);
+    },
+  },
+  {
+    name: "replen_status",
+    description:
+      "Live status of the user's current or most-recent replen pipeline run. Returns inFlight, runId, candidates/matches counts, phase (fetching/scoring/writing/done), and a tail of pipeline events (the same line-by-line activity stream you see in the web UI). " +
+      "Pass since=<event_id> to fetch only new events for incremental polling. Use after replen_run to wait for results.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        since: { type: "number", description: "Last event id already seen; returns only newer events. Omit on first call." },
+      },
+    },
+    handler: async (cfg, args) => {
+      const { since } = z.object({ since: z.number().int().nonnegative().optional() }).parse(args);
+      const data = await apiGet(cfg, "/api/mcp/status", { since });
+      return JSON.stringify(data, null, 2);
+    },
+  },
+  {
+    name: "replen_feedback",
     description:
       "Record feedback / status on a match. Actions: 'good' / 'bad' (feeds source ranking; chronically-bad sources sink), 'clear' (undo good/bad), 'star' / 'unstar' / 'hide'. " +
       "Use 'good' when the user finds a match genuinely useful; 'bad' when it was off-topic. This trains which sources earn future LLM cycles.",
