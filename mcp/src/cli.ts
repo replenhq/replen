@@ -4,6 +4,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { registerTools } from "./server.js";
 import { runSetup } from "./setup.js";
+import { detectCurrentRepo } from "./repo-detect.js";
 
 async function main() {
   if (process.argv[2] === "setup") {
@@ -42,11 +43,17 @@ Commands:
     { capabilities: { tools: {} } },
   );
 
-  registerTools(server, { baseUrl, token });
+  const detected = detectCurrentRepo();
+  const defaultRepo = detected?.ownerRepo ?? null;
+
+  registerTools(server, { baseUrl, token, defaultRepo });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error(`[replen-mcp] connected · base=${baseUrl}`);
+  console.error(
+    `[replen-mcp] connected · base=${baseUrl}` +
+    (defaultRepo ? ` · scope=${defaultRepo}` : ` · scope=(no git repo detected)`),
+  );
 }
 
 main().catch((e) => {

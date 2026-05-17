@@ -24,7 +24,7 @@ rsync -az --delete \
   ./ "$REMOTE:$REMOTE_DIR/"
 
 echo "[3/6] npm install + db migrate + build"
-ssh "$REMOTE" "cd $REMOTE_DIR && npm install --no-audit --no-fund && npm run db:migrate && npm run build"
+ssh "$REMOTE" "cd $REMOTE_DIR && npm install --no-audit --no-fund && npm run db:migrate && set -a && . ./.env && set +a && npm run build"
 
 echo "[4/6] installing systemd units"
 ssh "$REMOTE" "sudo cp $REMOTE_DIR/scripts/$WEB_SVC /etc/systemd/system/$WEB_SVC && sudo cp $REMOTE_DIR/scripts/$CRON_SVC /etc/systemd/system/$CRON_SVC && sudo systemctl daemon-reload"
