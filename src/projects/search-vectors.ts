@@ -1,7 +1,7 @@
 import { chatCompletion, TRIAGE_MODEL } from "../analyzer/llm";
 import type { ProjectSummary } from "./summarize";
 
-export const VECTORS_PROMPT_VERSION = "1";
+export const VECTORS_PROMPT_VERSION = "3";
 
 export const VECTORS_STALENESS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -11,7 +11,7 @@ const MAX_TERMS_PER_VECTOR = 4;
 export type SearchVector = {
   outcome: string;
   outcomeSource: "user" | "inferred";
-  outcomeConfidence: "high" | "medium" | "low";
+  outcomeConfidence: "high" | "medium";
   queryTerms: string[];
   languageConstraint: string[] | null;
   reasoning: string;
@@ -25,6 +25,7 @@ export type SkippedGoal = {
 export type ProjectSearchVectors = {
   vectors: SearchVector[];
   skippedLowConfidence: SkippedGoal[];
+  confidenceFloor: "high" | "medium";
   generatedAt: string;
   sourceSummaryHash: string;
   llmModel: string;
@@ -43,17 +44,31 @@ and provides 1-4 concrete GitHub search phrases.
 
 RULES (these are not optional):
 
-1. Skip any outcome goal with confidence != "high". The user hasn't endorsed
-   it, and burning search budget on speculation contradicts the conservative
-   bias. Add it to "skippedLowConfidence" with its confidence level.
+1. A "confidence floor" is set per-project in the user message. Skip any
+   outcome whose effective confidence is below the floor:
+   - floor=high: emit vectors for source=user OR confidence=high only.
+     Skip medium and low (add to "skippedLowConfidence").
+   - floor=medium: emit vectors for source=user OR confidence in (high, medium).
+     Skip only low (add to "skippedLowConfidence").
+   The floor=medium case fires only when the project has zero
+   high-confidence outcomes — without it Replen returns nothing.
 
-2. Each query phrase must be CONCRETE. A concrete phrase is either:
-   - a known tool name ("scrapling", "playwright stealth", "argon2id")
-   - a specific technical term ("cloudflare bypass", "headless chromium", "nullifier system")
-   - a specific capability ("incremental static regeneration alternative")
-   Vague phrases are FORBIDDEN. Examples of forbidden phrases: "AI tools",
-   "modern libraries", "scraping" (alone), "performance improvements",
-   "better alternatives". If you can't name a concrete phrase, drop the vector.
+2. Each query phrase must be CONCRETE *and* SHORT. GitHub search matches
+   against repo name/description/topics — long sentence-like phrases never
+   appear verbatim there. Rules:
+   - Tool names: 1-3 words ("scrapling", "playwright stealth", "argon2id")
+   - Technical terms: 2-4 words ("cloudflare bypass", "concept drift",
+     "Bayesian inference", "model monitoring")
+   - Capabilities: 2-4 words ("incremental static regeneration",
+     "explainable AI", "decision support")
+   FORBIDDEN: sentences or 5+ word compound phrases like
+   "explainable AI for course of action selection",
+   "pairwise operator comparison UI",
+   "operator benchmarking dashboard for SOP".
+   Also FORBIDDEN: vague single terms — "AI tools", "modern libraries",
+   "scraping" (alone), "performance improvements", "better alternatives".
+   If you can't compress an idea to ≤4 words, find a related broader term
+   that real repos actually use in their descriptions, or drop the phrase.
 
 3. If you cannot generate at least ONE concrete phrase for an outcome, omit
    that vector entirely. Returning fewer high-quality vectors beats returning
@@ -81,7 +96,7 @@ Output JSON only. No prose before or after. Schema:
     {
       "outcome": "verbatim outcome from summary",
       "outcomeSource": "user" | "inferred",
-      "outcomeConfidence": "high",
+      "outcomeConfidence": "high" | "medium",
       "queryTerms": ["concrete phrase 1", "concrete phrase 2"],
       "languageConstraint": null | ["ts", "js"],
       "reasoning": "1-2 sentences"
@@ -92,10 +107,10 @@ Output JSON only. No prose before or after. Schema:
   ]
 }`;
 
-function buildUserPrompt(summary: ProjectSummary): string {
+function buildUserPrompt(summary: ProjectSummary, confidenceFloor: "high" | "medium"): string {
   const json = JSON.stringify(summary, null, 2);
   const body = json.length > 8000 ? json.slice(0, 8000) : json;
-  return `Project summary:\n\n${body}\n\nGenerate search vectors per the rules.`;
+  return `Confidence floor for this project: ${confidenceFloor}\n\nProject summary:\n\n${body}\n\nGenerate search vectors per the rules.`;
 }
 
 function coerceVectors(
@@ -103,6 +118,7 @@ function coerceVectors(
   summary: ProjectSummary,
   summaryHash: string,
   model: string,
+  confidenceFloor: "high" | "medium",
 ): ProjectSearchVectors {
   const o = (raw ?? {}) as Record<string, unknown>;
   const validOutcomeStatements = new Set(summary.outcomeGoals.map((g) => g.statement));
@@ -119,8 +135,14 @@ function coerceVectors(
       ?? summary.outcomeGoals.find((g) => normalize(g.statement) === normalize(outcome));
     if (!matchedGoal) continue;
 
-    const confidence = matchedGoal.source === "user" ? "high" : matchedGoal.confidence;
-    if (confidence !== "high") continue;
+    const effectiveConfidence: "high" | "medium" | "low" =
+      matchedGoal.source === "user" ? "high" : matchedGoal.confidence;
+    const accept = confidenceFloor === "high"
+      ? effectiveConfidence === "high"
+      : effectiveConfidence === "high" || effectiveConfidence === "medium";
+    if (!accept) continue;
+    const vectorConfidence: "high" | "medium" =
+      effectiveConfidence === "high" ? "high" : "medium";
 
     const queryTerms = Array.isArray(vv.queryTerms)
       ? Array.from(
@@ -129,7 +151,8 @@ function coerceVectors(
               .filter((t): t is string => typeof t === "string")
               .map((t) => t.trim())
               .filter((t) => t.length >= 2 && t.length <= 80)
-              .filter((t) => !isVaguePhrase(t)),
+              .filter((t) => !isVaguePhrase(t))
+              .filter((t) => !isTooLong(t)),
           ),
         ).slice(0, MAX_TERMS_PER_VECTOR)
       : [];
@@ -144,7 +167,7 @@ function coerceVectors(
     vectors.push({
       outcome: matchedGoal.statement,
       outcomeSource: matchedGoal.source,
-      outcomeConfidence: "high",
+      outcomeConfidence: vectorConfidence,
       queryTerms,
       languageConstraint,
       reasoning,
@@ -156,7 +179,10 @@ function coerceVectors(
   for (const g of summary.outcomeGoals) {
     if (usedOutcomes.has(g.statement)) continue;
     const confidence = g.source === "user" ? "high" : g.confidence;
-    if (confidence === "high") continue;
+    const wasEligible = confidenceFloor === "high"
+      ? confidence === "high"
+      : confidence === "high" || confidence === "medium";
+    if (wasEligible) continue;
     skippedLowConfidence.push({
       outcome: g.statement,
       confidence: confidence as "medium" | "low",
@@ -166,6 +192,7 @@ function coerceVectors(
   return {
     vectors,
     skippedLowConfidence,
+    confidenceFloor,
     generatedAt: new Date().toISOString(),
     sourceSummaryHash: summaryHash,
     llmModel: model,
@@ -195,17 +222,29 @@ function isVaguePhrase(s: string): boolean {
   return VAGUE_PATTERNS.some((re) => re.test(t));
 }
 
+function isTooLong(s: string): boolean {
+  return s.trim().split(/\s+/).length > 4;
+}
+
 export async function generateSearchVectors(
   summary: ProjectSummary,
   summaryHash: string,
 ): Promise<ProjectSearchVectors | null> {
-  const hasEligible = summary.outcomeGoals.some((g) => g.source === "user" || g.confidence === "high");
-  if (!hasEligible) {
+  const hasHigh = summary.outcomeGoals.some((g) => g.source === "user" || g.confidence === "high");
+  const confidenceFloor: "high" | "medium" = hasHigh ? "high" : "medium";
+
+  const hasEligibleAtFloor = summary.outcomeGoals.some((g) => {
+    const c = g.source === "user" ? "high" : g.confidence;
+    return confidenceFloor === "high" ? c === "high" : c === "high" || c === "medium";
+  });
+  if (!hasEligibleAtFloor) {
     return {
       vectors: [],
-      skippedLowConfidence: summary.outcomeGoals
-        .filter((g) => g.confidence !== "high")
-        .map((g) => ({ outcome: g.statement, confidence: g.confidence as "medium" | "low" })),
+      skippedLowConfidence: summary.outcomeGoals.map((g) => ({
+        outcome: g.statement,
+        confidence: (g.source === "user" ? "high" : g.confidence) as "medium" | "low",
+      })),
+      confidenceFloor,
       generatedAt: new Date().toISOString(),
       sourceSummaryHash: summaryHash,
       llmModel: TRIAGE_MODEL,
@@ -219,11 +258,11 @@ export async function generateSearchVectors(
       model,
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: buildUserPrompt(summary) },
+        { role: "user", content: buildUserPrompt(summary, confidenceFloor) },
       ],
       response_format: { type: "json_object" },
       temperature: 0.2,
-      max_tokens: 1500,
+      max_tokens: 2500,
     },
     { timeoutMs: 60_000, retries: 1 },
   );
@@ -235,7 +274,7 @@ export async function generateSearchVectors(
     console.warn(`[search-vectors] returned non-JSON: ${(e as Error).message}; sample: ${text.slice(0, 200)}`);
     return null;
   }
-  return coerceVectors(parsed, summary, summaryHash, model);
+  return coerceVectors(parsed, summary, summaryHash, model, confidenceFloor);
 }
 
 export function vectorsNeedRegeneration(args: {
