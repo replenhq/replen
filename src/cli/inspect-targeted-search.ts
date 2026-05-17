@@ -9,11 +9,16 @@ function arg(name: string): string | undefined {
   return hit ? hit.slice(name.length + 3) : undefined;
 }
 
+function flag(name: string): boolean {
+  return process.argv.includes(`--${name}`);
+}
+
 async function main() {
   const userIdStr = arg("user");
   const slugFilter = arg("slug");
+  const persist = flag("persist");
   if (!userIdStr) {
-    console.error(`Usage: tsx src/cli/inspect-targeted-search.ts --user=<id> [--slug=<project-slug>]`);
+    console.error(`Usage: tsx src/cli/inspect-targeted-search.ts --user=<id> [--slug=<project-slug>] [--persist]`);
     process.exit(1);
   }
   const userId = parseInt(userIdStr, 10);
@@ -81,6 +86,28 @@ async function main() {
   }
 
   console.log(`\n--- total: ${filtered.length} candidates`);
+
+  if (persist && filtered.length > 0) {
+    const now = new Date();
+    const rows = filtered.map((it) => ({
+      userId,
+      source: it.source,
+      sourceItemId: it.sourceItemId,
+      title: it.title,
+      url: it.url,
+      githubUrl: it.githubUrl,
+      author: it.author,
+      score: it.score,
+      postedAt: it.postedAt,
+      fetchedAt: now,
+      rawJson: JSON.stringify(it.raw),
+    }));
+    const result = await db
+      .insert(schema.candidates)
+      .values(rows)
+      .onConflictDoNothing({ target: [schema.candidates.userId, schema.candidates.source, schema.candidates.sourceItemId] });
+    console.error(`[inspect-targeted] persisted ${result.rowsAffected ?? "?"} of ${rows.length} candidates`);
+  }
 }
 
 main().catch((e) => {

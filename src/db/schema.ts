@@ -218,6 +218,9 @@ export const matches = sqliteTable(
     userFeedback: text("user_feedback"),
     sourceKind: text("source_kind"),
     archivedAt: integer("archived_at", { mode: "timestamp" }),
+    matchedOutcome: text("matched_outcome"),
+    matchedOutcomeSource: text("matched_outcome_source"),
+    matchedOutcomeConfidence: text("matched_outcome_confidence"),
   },
   (t) => ({
     idxRepoProject: index("idx_match_repo_project").on(t.repoId, t.projectId),
