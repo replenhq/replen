@@ -284,7 +284,17 @@ async function runAnalysisInner(runId: number, userId: number) {
             continue;
           }
           if (!ta) continue;
-          if (ta.relevance !== "general-awareness" && (ta.relevanceScore ?? 0) < 50) continue;
+          const score = ta.relevanceScore ?? 0;
+          if (ta.relevance !== "general-awareness" && score < 50) continue;
+          if (ta.relevance === "general-awareness" && score < 25) {
+            void recordEvent(
+              runId,
+              userId,
+              "score",
+              `Dropped ${label} → ${project.slug}: GA at ${score} (below scouted floor 25)`,
+            );
+            continue;
+          }
           const writeup = renderWriteup(
             { owner: safety.meta.owner, name: safety.meta.name, url: `https://github.com/${safety.meta.owner}/${safety.meta.name}` },
             { oneLiner: "", safetyNotes: "", perProject: [ta] },
