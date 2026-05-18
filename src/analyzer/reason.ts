@@ -1,4 +1,4 @@
-import { chatCompletion, hasAnthropicKey, REASONING_MODEL, REASONING_MODEL_HIGH, TRIAGE_MODEL } from "./llm";
+import { chatCompletion, hasAnthropicKey, reasoningModel, reasoningModelHigh, triageModel } from "./llm";
 import type { SafetyReport } from "../scanner/safety";
 import type { LocalProject } from "../projects/loader";
 import { sanitizeUntrusted, UNTRUSTED_CONTENT_RULE, looksLikeInjectionLeak } from "./guards";
@@ -53,7 +53,7 @@ ${projectLines}`;
 
   const res = await chatCompletion(
     {
-      model: TRIAGE_MODEL,
+      model: triageModel(),
       max_tokens: 1024,
       response_format: { type: "json_object" },
       messages: [
@@ -171,7 +171,7 @@ ${sanitizeUntrusted(safety.readmeMd.slice(0, 15000), "REPO_README")}`;
     console.warn(`[reason] skipping project ${project?.slug ?? "?"} - Anthropic requested but ANTHROPIC_API_KEY not set`);
     return null;
   }
-  const model = provider === "anthropic" ? REASONING_MODEL_HIGH : REASONING_MODEL;
+  const model = provider === "anthropic" ? reasoningModelHigh() : reasoningModel();
 
   const res = await chatCompletion(
     {
@@ -222,6 +222,18 @@ ${sanitizeUntrusted(safety.readmeMd.slice(0, 15000), "REPO_README")}`;
   }
 }
 
+const LANGUAGE_HINTS = new Set([
+  "typescript", "javascript", "python", "rust", "go", "java", "kotlin", "scala",
+  "swift", "ruby", "php", "c", "cpp", "csharp", "fsharp", "lua", "bash", "sql",
+  "dart", "elm", "elixir", "clojure", "haskell", "ocaml", "node",
+]);
+function redactTechForShortlist(tech: string | null | undefined): string | null {
+  if (!tech) return null;
+  const tokens = tech.toLowerCase().split(/[^a-z+#]+/).filter(Boolean);
+  const langs = Array.from(new Set(tokens.filter((t) => LANGUAGE_HINTS.has(t))));
+  return langs.length > 0 ? langs.join(", ") : null;
+}
+
 function renderTrendingSignal(windows: string[] | undefined): string {
   if (!windows || windows.length === 0) return "";
   const set = new Set(windows);
@@ -256,7 +268,12 @@ export async function reasonAboutRepo(
 
   const shortlistInput = included.map((p) =>
     p.sensitivity === "high"
-      ? ({ ...p, readmeMd: `[redacted - high-sensitivity project, name only]`, claudeMd: null, techSummary: p.techSummary } as LocalProject)
+      ? ({
+          ...p,
+          readmeMd: `[redacted - high-sensitivity project, name only]`,
+          claudeMd: null,
+          techSummary: redactTechForShortlist(p.techSummary),
+        } as LocalProject)
       : p
   );
 

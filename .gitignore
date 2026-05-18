@@ -18,3 +18,6 @@ backups/
 .vscode
 
 .mcp.json
+
+scripts/*.local.sh
+scripts/*.local.plist

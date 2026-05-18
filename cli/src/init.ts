@@ -55,7 +55,11 @@ function waitForCallback(port: number, expectedState: string): Promise<CallbackR
         res.end("state mismatch");
         return;
       }
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "referrer-policy": "no-referrer",
+        "cache-control": "no-store",
+      });
       res.end(SUCCESS_HTML);
       setTimeout(() => server.close(), 100);
       resolve({ code });

@@ -1,4 +1,4 @@
-import { chatCompletion, TRIAGE_MODEL } from "./llm";
+import { chatCompletion, triageModel } from "./llm";
 
 export type KeywordDerivationInput = {
   slug: string;
@@ -24,7 +24,7 @@ export async function deriveSearchKeywords(p: KeywordDerivationInput): Promise<s
   if (!p.readmeMd && !p.claudeMd && !p.techSummary) return null;
   try {
     const res = await chatCompletion({
-      model: TRIAGE_MODEL,
+      model: triageModel(),
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: userPrompt },

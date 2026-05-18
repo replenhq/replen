@@ -16,7 +16,12 @@ export async function shallowClone(
   name: string,
   opts: { token?: string | null } = {},
 ): Promise<ClonedRepo> {
-  const dir = await mkdtemp(join(tmpdir(), `replen-clone-${owner}-${name}-`));
+  if (!/^[\w.-]+$/.test(owner)) throw new Error(`shallowClone: invalid owner`);
+  if (!/^[\w.-]+$/.test(name)) throw new Error(`shallowClone: invalid name`);
+  if (opts.token != null && opts.token !== "" && !/^[A-Za-z0-9_]+$/.test(opts.token)) {
+    throw new Error(`shallowClone: invalid token shape`);
+  }
+  const dir = await mkdtemp(join(tmpdir(), `replen-clone-`));
   const auth = opts.token ? `${opts.token}@` : "";
   const url = `https://${auth}github.com/${owner}/${name}.git`;
 

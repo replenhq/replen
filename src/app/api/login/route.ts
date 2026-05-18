@@ -1,25 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { setAuthCookies } from "next-firebase-auth-edge/lib/next/cookies";
+import { getFirebaseAuth } from "next-firebase-auth-edge/lib/auth";
 import { authConfig } from "@/lib/auth/config";
-
-function decodeJwtPayload(authzHeader: string): { email?: string; email_verified?: boolean } | null {
-  const m = /^bearer\s+(.+)$/i.exec(authzHeader);
-  if (!m) return null;
-  const parts = m[1].split(".");
-  if (parts.length !== 3) return null;
-  try {
-    const padded = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(padded));
-  } catch {
-    return null;
-  }
-}
 
 export async function GET(request: NextRequest) {
   try {
-    const payload = decodeJwtPayload(request.headers.get("authorization") ?? "");
-    const email = (payload?.email ?? "").toLowerCase().trim();
-    const emailVerified = Boolean(payload?.email_verified);
+    const authz = request.headers.get("authorization") ?? "";
+    const m = /^bearer\s+(.+)$/i.exec(authz);
+    if (!m) {
+      return NextResponse.json({ error: "Sign-in failed: no token." }, { status: 401 });
+    }
+    const idToken = m[1];
+    const { verifyIdToken } = getFirebaseAuth({
+      serviceAccount: authConfig.serviceAccount,
+      apiKey: authConfig.apiKey,
+    });
+    let decoded;
+    try {
+      decoded = await verifyIdToken(idToken);
+    } catch {
+      return NextResponse.json({ error: "Sign-in failed: invalid token." }, { status: 401 });
+    }
+    const email = (decoded.email ?? "").toLowerCase().trim();
+    const emailVerified = Boolean(decoded.email_verified);
     if (!email) {
       return NextResponse.json({ error: "Sign-in failed: no email on token." }, { status: 401 });
     }

@@ -1,4 +1,4 @@
-import { chatCompletion, TRIAGE_MODEL } from "../analyzer/llm";
+import { chatCompletion, triageModel } from "../analyzer/llm";
 
 export const PROMPT_VERSION = "1";
 
@@ -181,7 +181,7 @@ export async function generateProjectSummary(input: SummarizeInput): Promise<Pro
     input.techSummary ? "techSummary" : null,
   ].filter((s): s is string => s !== null);
 
-  const model = TRIAGE_MODEL;
+  const model = triageModel();
   const res = await chatCompletion(
     {
       model,

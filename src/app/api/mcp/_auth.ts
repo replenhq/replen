@@ -19,6 +19,13 @@ export async function authenticate(req: Request): Promise<McpAuth | null> {
     .get();
   if (!row) return null;
   if (row.status !== "active") return null;
+  const expiresAt = row.settings.ingestTokenExpiresAt;
+  if (expiresAt && +expiresAt < Date.now()) return null;
+  void db
+    .update(schema.userSettings)
+    .set({ ingestTokenLastUsedAt: new Date() })
+    .where(eq(schema.userSettings.id, row.settings.id))
+    .catch((e) => console.warn(`[_auth] last-used stamp failed: ${(e as Error).message}`));
   return { userId: row.settings.userId, settings: row.settings };
 }
 

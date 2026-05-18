@@ -11,7 +11,10 @@ type Project = typeof schema.projectProfiles.$inferSelect;
 export async function sendDigestEmail(runId: number, userId: number, cfg: UserConfig) {
   const fromAddr = process.env.EMAIL_FROM_ADDRESS;
   const fromName = process.env.EMAIL_FROM_NAME ?? "Replen";
-  const to = cfg.emailToAddress ?? process.env.EMAIL_TO_ADDRESS;
+  const isMultiUser = (process.env.AUTH_MODE ?? "firebase") !== "solo";
+  const to = isMultiUser
+    ? cfg.emailToAddress
+    : (cfg.emailToAddress ?? process.env.EMAIL_TO_ADDRESS);
 
   if (!fromAddr || !to) {
     console.warn(`[email] user=${userId} missing from-address or destination; skipping`);

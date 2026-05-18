@@ -1,4 +1,4 @@
-import { chatCompletion, TRIAGE_MODEL } from "../analyzer/llm";
+import { chatCompletion, triageModel } from "../analyzer/llm";
 import type { ProjectSummary } from "./summarize";
 
 export const VECTORS_PROMPT_VERSION = "3";
@@ -247,12 +247,12 @@ export async function generateSearchVectors(
       confidenceFloor,
       generatedAt: new Date().toISOString(),
       sourceSummaryHash: summaryHash,
-      llmModel: TRIAGE_MODEL,
+      llmModel: triageModel(),
       promptVersion: VECTORS_PROMPT_VERSION,
     };
   }
 
-  const model = TRIAGE_MODEL;
+  const model = triageModel();
   const res = await chatCompletion(
     {
       model,

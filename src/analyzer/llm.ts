@@ -41,18 +41,49 @@ function pickApiKey(slot: "primary" | "sensitive"): string {
   return k;
 }
 
+export function triageModel(): string {
+  return (
+    readRunOrEnv("llmPrimaryModel", "TRIAGE_MODEL", "LLM_PRIMARY_MODEL") ??
+    "deepseek-v4-flash"
+  );
+}
+export function reasoningModel(): string {
+  return (
+    readRunOrEnv("llmPrimaryModel", "REASONING_MODEL", "LLM_PRIMARY_MODEL") ??
+    "deepseek-v4-flash"
+  );
+}
+export function reasoningModelHigh(): string {
+  return (
+    readRunOrEnv("llmSensitiveModel", "REASONING_MODEL_HIGH", "LLM_SENSITIVE_MODEL") ??
+    "claude-opus-4-7"
+  );
+}
+
 export const TRIAGE_MODEL = process.env.TRIAGE_MODEL ?? process.env.LLM_PRIMARY_MODEL ?? "deepseek-v4-flash";
 export const REASONING_MODEL = process.env.REASONING_MODEL ?? process.env.LLM_PRIMARY_MODEL ?? "deepseek-v4-flash";
 export const REASONING_MODEL_HIGH = process.env.REASONING_MODEL_HIGH ?? process.env.LLM_SENSITIVE_MODEL ?? "claude-opus-4-7";
 
 export type Provider = "deepseek" | "anthropic";
 
+function scrubLlmErrorBody(text: string): string {
+  if (!text) return "";
+  let scrubbed = text
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]")
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-[redacted]")
+    .replace(/ghp_[A-Za-z0-9_-]{8,}/g, "ghp_[redacted]")
+    .replace(/github_pat_[A-Za-z0-9_-]{8,}/g, "github_pat_[redacted]")
+    .replace(/ing_[A-Za-z0-9_-]{8,}/g, "ing_[redacted]");
+  if (scrubbed.length > 200) scrubbed = scrubbed.slice(0, 200) + "…";
+  return scrubbed;
+}
+
 export class LlmQuotaError extends Error {
   readonly slot: "primary" | "sensitive";
   readonly httpStatus: number;
   readonly detail: string;
   constructor(slot: "primary" | "sensitive", httpStatus: number, detail: string) {
-    super(`${slot} LLM out of credits (HTTP ${httpStatus}): ${detail.slice(0, 200)}`);
+    super(`${slot} LLM out of credits (HTTP ${httpStatus}): ${scrubLlmErrorBody(detail)}`);
     this.name = "LlmQuotaError";
     this.slot = slot;
     this.httpStatus = httpStatus;
@@ -109,8 +140,9 @@ export async function chatCompletion(
   const res = provider === "anthropic"
     ? await anthropicCompletion(req, opts)
     : await deepseekCompletion(req, opts);
-  if (currentUsage && res.usage) {
-    currentUsage.calls.push({
+  const usage = usageStore.getStore();
+  if (usage && res.usage) {
+    usage.calls.push({
       provider,
       model: req.model,
       inputTokens: res.usage.prompt_tokens ?? 0,
@@ -135,15 +167,23 @@ export type UsageSummary = {
   calls: LlmCall[];
 };
 
-let currentUsage: { calls: LlmCall[] } | null = null;
+import { AsyncLocalStorage } from "node:async_hooks";
+const usageStore = new AsyncLocalStorage<{ calls: LlmCall[] }>();
+
+let pendingUsage: { calls: LlmCall[] } | null = null;
+let usageExit: (() => void) | null = null;
 
 export function beginUsageTracking(): void {
-  currentUsage = { calls: [] };
+  pendingUsage = { calls: [] };
+  const store = pendingUsage;
+  usageStore.enterWith(store);
+  usageExit = () => { pendingUsage = null; };
 }
 
 export function endUsageTracking(): UsageSummary {
-  const calls = currentUsage?.calls ?? [];
-  currentUsage = null;
+  const calls = pendingUsage?.calls ?? [];
+  if (usageExit) usageExit();
+  usageExit = null;
   const summary: UsageSummary = {
     deepseekInputTokens: 0,
     deepseekOutputTokens: 0,
@@ -292,7 +332,7 @@ async function doWithRetry(
         if (isQuotaError(res.status, text)) {
           throw new LlmQuotaError(label as "primary" | "sensitive", res.status, text);
         }
-        throw new Error(`${label} ${res.status}: ${text.slice(0, 300)}`);
+        throw new Error(`${label} ${res.status}: ${scrubLlmErrorBody(text)}`);
       }
       return (await res.json()) as ChatResponse;
     } catch (e) {

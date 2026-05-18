@@ -15,6 +15,7 @@ import {
 } from "../projects/search-vectors";
 import { totalCostUsd } from "../lib/pricing";
 import { recordEvent } from "./events";
+import { readUserSecret } from "../lib/user-secrets";
 
 export async function startPipelineForUser(userId: number): Promise<{ runId: number } | { skipped: string }> {
   const cfg = await resolveUserConfig(userId);
@@ -117,8 +118,15 @@ async function executePipeline(
     matchesCreated = analysis.matchesCreated;
     emailSent = await sendDigestEmail(runId, userId, cfg);
     if (settings?.webhookUrl) {
-      await sendHighRelevanceWebhook(runId, userId, settings.webhookUrl, settings.webhookKind ?? "generic")
-        .catch((e) => console.warn(`[webhook] user=${userId} failed:`, e));
+      try {
+        const url = await readUserSecret(userId, "webhookUrl", settings.webhookUrl, "webhook-send");
+        if (url) {
+          await sendHighRelevanceWebhook(runId, userId, url, settings.webhookKind ?? "generic")
+            .catch((e) => console.warn(`[webhook] user=${userId} failed:`, e));
+        }
+      } catch (e) {
+        console.warn(`[webhook] user=${userId} decrypt failed:`, (e as Error).message);
+      }
     }
   } catch (e) {
     errorLog = e instanceof Error ? e.stack ?? e.message : String(e);

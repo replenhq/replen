@@ -19,7 +19,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   if (!tokens) return null;
 
   const uid = tokens.decodedToken.uid;
-  const email = (tokens.decodedToken.email as string) ?? "";
+  const email = ((tokens.decodedToken.email as string) ?? "").trim().toLowerCase();
   const emailVerified = Boolean((tokens.decodedToken as { email_verified?: boolean }).email_verified);
   const displayName = (tokens.decodedToken.name as string) ?? null;
 
@@ -43,7 +43,18 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
 
   if (!row) {
     const bootstrapEmail = (process.env.BOOTSTRAP_ADMIN_EMAIL ?? "").replace(/\s+/g, "").toLowerCase();
-    const matchesBootstrap = !!bootstrapEmail && email.toLowerCase() === bootstrapEmail && emailVerified;
+    let matchesBootstrap = !!bootstrapEmail && email === bootstrapEmail && emailVerified;
+    if (matchesBootstrap) {
+      const existingAdmin = await db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.role, "admin"))
+        .get();
+      if (existingAdmin) {
+        console.warn(`[auth] BOOTSTRAP_ADMIN_EMAIL matched ${email} but an admin already exists; creating as pending instead`);
+        matchesBootstrap = false;
+      }
+    }
     await db
       .insert(schema.users)
       .values({

@@ -49,6 +49,8 @@ export const userSettings = sqliteTable(
     webhookKind: text("webhook_kind").notNull().default("generic"),
     ingestToken: text("ingest_token"),
     ingestTokenHash: text("ingest_token_hash"),
+    ingestTokenExpiresAt: integer("ingest_token_expires_at", { mode: "timestamp" }),
+    ingestTokenLastUsedAt: integer("ingest_token_last_used_at", { mode: "timestamp" }),
     detectedLanguages: text("detected_languages"),
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
