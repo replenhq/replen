@@ -159,6 +159,14 @@ export async function searchIndex(
   topK: number = 10,
 ): Promise<SearchHit[]> {
   const index = await loadIndex(indexId);
+  return searchLoadedIndex(index, query, topK);
+}
+
+export async function searchLoadedIndex(
+  index: TermIndex,
+  query: string,
+  topK: number = 10,
+): Promise<SearchHit[]> {
   const queryTokens = tokenize(query);
   if (queryTokens.length === 0) return [];
 

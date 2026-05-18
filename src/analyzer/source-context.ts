@@ -1,4 +1,10 @@
-import { buildIndex, findFreshIndex, searchIndex, type SearchHit } from "../lib/repo-index";
+import { buildIndex, findFreshIndex, loadIndex, searchLoadedIndex, type SearchHit } from "../lib/repo-index";
+import { shallowClone } from "../lib/repo-index/clone";
+import { scoreTargetedCandidate, type TargetedAssessment, type TargetedAttribution } from "./score-targeted";
+import type { SafetyReport } from "../scanner/safety";
+import type { LocalProject } from "../projects/loader";
+import { db, schema } from "../db/client";
+import { and, eq } from "drizzle-orm";
 
 export type SourceExcerptOpts = {
   maxExcerpts?: number;
@@ -45,9 +51,10 @@ export async function retrieveSourceExcerpts(
   }
 
   const perQueryTopK = Math.max(maxExcerpts, 6);
+  const index = await loadIndex(indexId);
   const merged = new Map<number, SearchHit>();
   for (const q of queries) {
-    const hits = await searchIndex(indexId, q, perQueryTopK);
+    const hits = await searchLoadedIndex(index, q, perQueryTopK);
     for (const h of hits) {
       const existing = merged.get(h.chunkId);
       if (!existing || h.score > existing.score) merged.set(h.chunkId, h);
@@ -103,4 +110,47 @@ function truncateMiddle(s: string, maxBytes: number): string {
   if (Buffer.byteLength(s, "utf8") <= maxBytes) return s;
   const half = Math.floor((maxBytes - 12) / 2);
   return `${s.slice(0, half)}\n… [truncated] …\n${s.slice(-half)}`;
+}
+
+export async function scoreWithSourceVerification(
+  safety: SafetyReport,
+  project: LocalProject,
+  attribution: TargetedAttribution,
+  opts: { token?: string | null; force?: boolean } = {},
+): Promise<TargetedAssessment | null> {
+  const baseline = await scoreTargetedCandidate(safety, project, attribution);
+  if (!baseline) return null;
+
+  if (!opts.force && baseline.relevance === "general-awareness") return baseline;
+
+  const owner = safety.meta.owner;
+  const name = safety.meta.name;
+  const existing = await db
+    .select({ id: schema.repos.id })
+    .from(schema.repos)
+    .where(and(eq(schema.repos.owner, owner), eq(schema.repos.name, name)))
+    .get();
+  if (!existing) return baseline;
+  const repoId = existing.id;
+
+  let cloned: Awaited<ReturnType<typeof shallowClone>> | null = null;
+  try {
+    cloned = await shallowClone(owner, name, { token: opts.token });
+    const indexId = await ensureRepoIndex(repoId, cloned.path, { readmeSha: safety.readmeSha });
+    const { excerpts } = await retrieveSourceExcerpts(
+      indexId,
+      { outcome: attribution.outcome, matchedTerm: attribution.matchedTerm },
+      project.techSummary,
+    );
+    if (excerpts.length === 0) return baseline;
+    const verified = await scoreTargetedCandidate(safety, project, attribution, {
+      sourceExcerpts: excerpts,
+    });
+    return verified ?? baseline;
+  } catch (err) {
+    console.warn(`[source-verify] ${owner}/${name} → ${project.slug}: ${(err as Error).message}`);
+    return baseline;
+  } finally {
+    if (cloned) await cloned.cleanup();
+  }
 }
