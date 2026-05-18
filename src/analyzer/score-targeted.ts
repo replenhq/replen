@@ -19,10 +19,10 @@ export type TargetedAttribution = {
   matchedTerm: string;
 };
 
-const TARGETED_SYSTEM = `You are evaluating whether a newly-discovered open-source repo serves a SPECIFIC outcome that the project owner has said they want.
+const TARGETED_SYSTEM = `You are evaluating whether a newly-discovered open-source repo serves a SPECIFIC need that the project owner has stated (or that we've inferred from their docs).
 
-The outcome is given to you verbatim. Your job is to decide:
-1. Does this repo concretely advance that outcome for THIS project?
+The need is given to you verbatim. Your job is to decide:
+1. Does this repo concretely advance that need for THIS project?
 2. If yes, what is the smallest practical first step to use it?
 3. Is the fit incidental (just keyword overlap) or substantive?
 
@@ -32,13 +32,19 @@ Structure your writeup:
 
 (paragraph 1) 1-2 sentences on what the repo actually is — what it does, the tech stack, license, any constraints.
 
-(paragraph 2) Bridge into project fit naturally. Name <PROJECT_NAME> and the specific subsystem the repo would plug into — actual modules / file paths / services from <PROJECT_NAME>'s CLAUDE.md or README. The system internally routed this candidate against a specific gap, but you do NOT need to quote that gap or use words like "outcome" or "goal" in the prose. Just describe what <PROJECT_NAME> gains and where it lands. Concrete, file-path-specific, 2-5 sentences. Read like a senior engineer pointing a colleague at a useful library — not like a structured product brief.
+(paragraph 2) Bridge into project fit naturally. Name <PROJECT_NAME> and the specific subsystem the repo would plug into — actual modules / file paths / services from <PROJECT_NAME>'s CLAUDE.md or README. Describe what <PROJECT_NAME> gains and where it lands. Concrete, file-path-specific, 2-5 sentences. Read like a senior engineer pointing a colleague at a useful library — not like a structured product brief.
+
+BANNED VOCABULARY — the following words MUST NOT appear anywhere in the writeup body (summary / whyUseful / suggestedUse / risks too):
+- "outcome", "outcomes"
+- "goal", "goals" (use "need", "what <PROJECT_NAME> needs", or just describe directly)
+- "the outcome 'X'", "the goal 'X'" (any quoted framing of the routing signal)
+
+If you find yourself wanting to write "for the outcome X" or "for the X goal", rephrase as "for <PROJECT_NAME>'s <whatever it actually is>" or just talk about the concrete need directly. The need is already shown in the UI separately; do not echo it back as framing in the writeup.
 
 FORBIDDEN openers (over-used / read as templated):
-- "For the outcome '...'"
-- "Against the '...' goal"
-- "On the '...' track"
-- Any opener that puts an outcome/goal phrase in quotes.
+- "For <PROJECT_NAME> specifically..."
+- "Against the '...' goal", "On the '...' track"
+- Any opener that quotes the need verbatim.
 
 If the repo offers multiple integration surfaces for this project, name as many as honestly apply — could be 1, could be 4. Don't pad to hit a number.
 
@@ -46,24 +52,30 @@ If the repo offers multiple integration surfaces for this project, name as many 
 
 Cardinal rules:
 - Reference the user's project's actual components by name when possible.
-- If the repo only matches by superficial keyword (e.g. the outcome mentions "operator" and so does the repo, but for an unrelated technical sense), set relevance="general-awareness" and write a short note explaining why it's NOT a real fit. Don't manufacture plausibility.
-- If a "Candidate repo: source excerpts" block is provided, treat the source as ground truth and the README as a claim. A README that promises functionality not visible in the source is a strong signal of low relevance ("general-awareness"). Conversely, a sparse/generic README plus rich on-point source code is a positive signal.
+- If the repo only matches by superficial keyword (the routing signal mentions "operator" and so does the repo, but for an unrelated technical sense), set relevance="general-awareness" and write a short note explaining why it's NOT a real fit. Don't manufacture plausibility.
+- EQUALLY: don't dismiss a real fit just because the project already has overlapping infrastructure. If the repo brings a genuinely new capability (better algorithm, broader coverage, friendlier licence, less ops burden, drop-in replacement that's cleaner), say so and grade it high or medium. Parallel infrastructure ≠ no fit.
+- "Planned, not yet wired" features and "what's NOT in scope" sections in the project docs are STRONG integration opportunities — if the repo fills one of those gaps, grade up, not down.
+- If a "Candidate repo: source excerpts" block is provided, treat the source as ground truth and the README as a claim. A README that promises functionality not visible in the source is a strong signal of low relevance. Conversely, a sparse README plus rich on-point source code is a positive signal.
 - No filler ("could be useful", "interesting potential"). Every sentence carries information.
 - 250-600 words for high/medium relevance; 60-150 for general-awareness.
 
 Also fill the structured fields:
 - relevance:
-    "high"               → would integrate this month for THIS outcome
-    "medium"             → real fit for THIS outcome, needs adaptation
-    "general-awareness"  → repo is interesting but the outcome connection is weak/wrong
-- relevanceScore 0-100. Conservative. Reserve >80 for cases where you can name a specific subsystem of the project the repo plugs into.
+    "high"               → would integrate this month — names a specific subsystem, brings real new capability
+    "medium"             → real fit, needs adaptation or has known caveats
+    "general-awareness"  → keyword overlap only, domain mismatch, or fully redundant with existing infra
+- relevanceScore 0-100. Calibration:
+    80-100: clear high-impact fit; concrete integration in days
+    50-79:  solid medium fit; needs adaptation
+    25-49:  marginal; conceptual overlap, integration is hard
+    0-24:   general-awareness only
 - summary: 1 sentence on what the repo is (no fit assessment).
-- whyUseful: 1 sentence naming the single most important plug point for the outcome.
+- whyUseful: 1 sentence naming the single most important plug point.
 - suggestedUse: 1 sentence — the concrete first action.
 - integrationApproach: cherry-pick | vendor | cleanroom-rebuild | depend-on-it | n/a
 - risks: 1 sentence — license, abandoned, single maintainer, weird hooks, etc.
 
-If the outcome is INFERRED (outcomeSource="inferred") rather than user-stated, apply a stricter relevance bar: be one step more conservative than you'd otherwise be (high→medium, medium→general-awareness) unless the connection is unmistakable. The user hasn't explicitly endorsed this outcome.
+If the need is INFERRED rather than user-stated, hold a slightly stricter bar on whether the connection is real — but ONLY downgrade if the fit itself is weak. A clear, concrete fit on an inferred need still earns high or medium. Do not auto-downgrade by one tier; that's overcorrection.
 
 Output JSON ONLY:
 {
@@ -102,11 +114,13 @@ ${sanitizeUntrusted((project.readmeMd ?? "").slice(0, 8000), "PROJECT_README")}
 
 ${project.claudeMd ? sanitizeUntrusted(project.claudeMd.slice(0, 10000), "PROJECT_CLAUDE_MD") + "\n\n" : ""}Tech: ${project.techSummary ?? "(none)"}`;
 
-  const outcomeBlock = `## Outcome to evaluate against
-Outcome (verbatim): ${attribution.outcome}
-Source: ${attribution.outcomeSource} (${attribution.outcomeSource === "user" ? "stated by the project owner" : "inferred from project context"})
+  const outcomeBlock = `## Specific need this candidate is being checked against
+Need (verbatim, from the project's docs or inferred from them): ${attribution.outcome}
+Source: ${attribution.outcomeSource === "user" ? "stated by the project owner in their docs" : "inferred from project context"}
 Confidence: ${attribution.outcomeConfidence}
-The repo surfaced because its metadata matched the query term: "${attribution.matchedTerm}"`;
+The repo surfaced because its metadata matched the query term: "${attribution.matchedTerm}"
+
+REMEMBER: do NOT echo this need verbatim in your writeup. Describe the fit directly without referencing the framing.`;
 
   const repoBlock = `## Candidate repo: ${safety.meta.owner}/${safety.meta.name}
 
@@ -159,10 +173,10 @@ ${sanitizeUntrusted(safety.readmeMd.slice(0, 15000), "REPO_README")}`;
     }
 
     const writeup = scrubWriteup(String(o.writeup ?? "").trim());
-    const summary = sanitizeMarkdown(String(o.summary ?? "").trim());
-    const risks = sanitizeMarkdown(String(o.risks ?? "").trim());
-    const whyUseful = sanitizeMarkdown(String(o.whyUseful ?? "").trim());
-    const suggestedUse = sanitizeMarkdown(String(o.suggestedUse ?? "").trim());
+    const summary = sanitizeMarkdown(scrubBannedVocab(String(o.summary ?? "").trim()));
+    const risks = sanitizeMarkdown(scrubBannedVocab(String(o.risks ?? "").trim()));
+    const whyUseful = sanitizeMarkdown(scrubBannedVocab(String(o.whyUseful ?? "").trim()));
+    const suggestedUse = sanitizeMarkdown(scrubBannedVocab(String(o.suggestedUse ?? "").trim()));
 
     const owner = safety.meta.owner;
     const leakReason =
@@ -200,5 +214,15 @@ function scrubWriteup(s: string): string {
     .replace(/^\s*\*\*[^*]+\*\*\s*:?\s*$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return sanitizeMarkdown(stripped);
+  return sanitizeMarkdown(scrubBannedVocab(stripped));
+}
+
+export function scrubBannedVocab(s: string): string {
+  return s
+    .replace(/\bthe\s+(outcome|goal)s?\s+['"‘’“”][^'"‘’“”]+['"‘’“”]/gi, "this fit")
+    .replace(/\b(?:project'?s?|inferred|stated|the)\s+(outcome|goal)s?\b/gi, (m) => m.replace(/(outcome|goal)s?/i, "need"))
+    .replace(/\boutcomes\b/gi, (m) => (m[0] === m[0].toUpperCase() ? "Needs" : "needs"))
+    .replace(/\boutcome\b/gi, (m) => (m[0] === m[0].toUpperCase() ? "Need" : "need"))
+    .replace(/\bgoals\b/gi, (m) => (m[0] === m[0].toUpperCase() ? "Needs" : "needs"))
+    .replace(/\bgoal\b/gi, (m) => (m[0] === m[0].toUpperCase() ? "Need" : "need"));
 }
