@@ -34,3 +34,28 @@ export async function getSourceQualityWeights(userId: number): Promise<Map<strin
   }
   return weights;
 }
+
+export function parseTrendingMembership(
+  source: string,
+  rawJson: string | null | undefined,
+): { windows: string[]; multiplier: number } | null {
+  if (sourceKind(source) !== "gh-trending" || !rawJson) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const w = (parsed as { windows?: unknown }).windows;
+  if (!Array.isArray(w)) return null;
+  const windows = w.filter((x): x is string => typeof x === "string");
+  const hasD = windows.includes("daily");
+  const hasW = windows.includes("weekly");
+  const hasM = windows.includes("monthly");
+  let multiplier = 1.0;
+  if (hasD && hasW && hasM) multiplier = 1.5;
+  else if (hasW && hasM) multiplier = 1.3;
+  else if (hasW || hasM) multiplier = 1.1;
+  return { windows, multiplier };
+}

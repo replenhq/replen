@@ -121,7 +121,16 @@ Output JSON ONLY:
   "writeup": "<the prose scoping note as described above>"
 }`;
 
-async function deepWriteup(safety: SafetyReport, project: LocalProject | null, oneLiner: string): Promise<ProjectAssessment | null> {
+export type DiscoveryContext = {
+  trendingWindows?: string[];
+};
+
+async function deepWriteup(
+  safety: SafetyReport,
+  project: LocalProject | null,
+  oneLiner: string,
+  discovery: DiscoveryContext | null,
+): Promise<ProjectAssessment | null> {
   const isGeneral = !project;
   const projectName = project?.name ?? "_general";
 
@@ -133,13 +142,15 @@ ${sanitizeUntrusted((project.readmeMd ?? "").slice(0, 8000), "PROJECT_README")}
 ${project.claudeMd ? sanitizeUntrusted(project.claudeMd.slice(0, 10000), "PROJECT_CLAUDE_MD") + "\n\n" : ""}Tech: ${project.techSummary ?? "(none)"}`
     : `## Target: _general (no specific project - write a general-awareness note)`;
 
+  const trendingLine = renderTrendingSignal(discovery?.trendingWindows);
+
   const repoBlock = `## Candidate repo: ${safety.meta.owner}/${safety.meta.name}
 
 URL: https://github.com/${safety.meta.owner}/${safety.meta.name}
 Stars: ${safety.meta.stars} · Forks: ${safety.meta.forks} · Age: ${safety.ageDays}d · Last push: ${safety.daysSincePush}d ago
 Contributors: ${safety.contributorCount} · Language: ${safety.meta.language ?? "?"} · License: ${safety.meta.license ?? "?"}
 Description: ${safety.meta.description ?? "(none)"}
-
+${trendingLine}
 Safety scan:
 - risk level: ${safety.riskLevel}
 - postinstall hooks: ${safety.postinstallHooks.join("; ") || "none"}
@@ -211,6 +222,22 @@ ${sanitizeUntrusted(safety.readmeMd.slice(0, 15000), "REPO_README")}`;
   }
 }
 
+function renderTrendingSignal(windows: string[] | undefined): string {
+  if (!windows || windows.length === 0) return "";
+  const set = new Set(windows);
+  const hasD = set.has("daily");
+  const hasW = set.has("weekly");
+  const hasM = set.has("monthly");
+  let descriptor: string;
+  if (hasD && hasW && hasM) descriptor = "appears on all three trending windows (daily + weekly + monthly) — sustained growth across timescales, not a single-day spike";
+  else if (hasW && hasM) descriptor = "appears on weekly + monthly trending but not today's daily — proven attention that's cooled off recently";
+  else if (hasM) descriptor = "appears on monthly trending only — slow-burn, no recent acceleration";
+  else if (hasW) descriptor = "appears on weekly trending only — picked up in the last 7 days but not in today's top 25";
+  else if (hasD) descriptor = "appears on today's daily trending only — single-day spike, no track record of sustained interest yet";
+  else descriptor = `windows: ${windows.join(", ")}`;
+  return `\nTrending signal: ${descriptor}.\n`;
+}
+
 function scrubWriteup(s: string): string {
   const stripped = s
     .replace(/^#{1,6}\s+.*$/gm, "")
@@ -220,7 +247,11 @@ function scrubWriteup(s: string): string {
   return sanitizeMarkdown(stripped);
 }
 
-export async function reasonAboutRepo(safety: SafetyReport, projects: LocalProject[]): Promise<ReasoningOutput> {
+export async function reasonAboutRepo(
+  safety: SafetyReport,
+  projects: LocalProject[],
+  discovery: DiscoveryContext | null = null,
+): Promise<ReasoningOutput> {
   const included = projects.filter((p) => p.included !== false);
 
   const shortlistInput = included.map((p) =>
@@ -239,7 +270,7 @@ export async function reasonAboutRepo(safety: SafetyReport, projects: LocalProje
       const project = slug === "_general" ? null : included.find((p) => p.slug === slug) ?? null;
       if (slug !== "_general" && !project) return null;
       try {
-        return await deepWriteup(safety, project, oneLiner);
+        return await deepWriteup(safety, project, oneLiner, discovery);
       } catch (e) {
         console.warn(`[deepWriteup] failed for ${slug}:`, errorMsg(e));
         return null;
