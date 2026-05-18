@@ -2,6 +2,7 @@ import { db, schema } from "../db/client";
 import { and, eq, gte, sql } from "drizzle-orm";
 import { runFetchers } from "../fetchers";
 import { runAnalysis } from "../analyzer/pipeline";
+import { discoverLocalProjects, upsertProjects } from "../projects/loader";
 import { sendDigestEmail } from "../email/send";
 import { sendHighRelevanceWebhook } from "../email/webhook";
 import { resolveUserConfig, type UserConfig } from "./user-config";
@@ -103,17 +104,21 @@ async function executePipeline(
 
   beginUsageTracking();
   try {
-    void recordEvent(runId, userId, "fetch_start", "Fetching candidates from your sources…");
-    const fetched = await runFetchers(userId, cfg);
-    candidatesFound = fetched.inserted;
-    void recordEvent(runId, userId, "fetch_done", `Fetched ${fetched.inserted} new candidates (${fetched.total} total seen)`);
-    const analysis = await runAnalysis(runId, userId, cfg);
+    void recordEvent(runId, userId, "scan", "Loading project profiles from local docs…");
+    await loadProjectsForUser(userId).catch((e) =>
+      console.warn(`[pipeline] user=${userId} project load failed:`, e),
+    );
     await refreshStaleProjectSummaries(runId, userId).catch((e) =>
       console.warn(`[pipeline] user=${userId} summary refresh failed:`, e),
     );
     await refreshStaleSearchVectors(runId, userId).catch((e) =>
       console.warn(`[pipeline] user=${userId} vectors refresh failed:`, e),
     );
+    void recordEvent(runId, userId, "fetch_start", "Fetching candidates from your sources…");
+    const fetched = await runFetchers(userId, cfg);
+    candidatesFound = fetched.inserted;
+    void recordEvent(runId, userId, "fetch_done", `Fetched ${fetched.inserted} new candidates (${fetched.total} total seen)`);
+    const analysis = await runAnalysis(runId, userId, cfg);
     reposAnalyzed = analysis.reposAnalyzed;
     matchesCreated = analysis.matchesCreated;
     emailSent = await sendDigestEmail(runId, userId, cfg);
@@ -194,6 +199,21 @@ export async function runPipeline() {
     }
   });
   await Promise.all(workers);
+}
+
+async function loadProjectsForUser(userId: number): Promise<void> {
+  const githubRoot = process.env.GITHUB_ROOT ?? process.cwd();
+  const settings = await db
+    .select({ extraDocPaths: schema.userSettings.extraDocPaths })
+    .from(schema.userSettings)
+    .where(eq(schema.userSettings.userId, userId))
+    .get();
+  const extraDocPaths = (settings?.extraDocPaths ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const discovered = await discoverLocalProjects(githubRoot, { extraDocPaths });
+  await upsertProjects(discovered, userId);
 }
 
 async function refreshStaleProjectSummaries(runId: number, userId: number): Promise<void> {

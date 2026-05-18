@@ -8,7 +8,7 @@ import { scoreWithSourceVerification } from "./source-context";
 import { scoreBookmarkAgainstProject } from "./resurface";
 import { readRunOrEnv } from "./run-context";
 import type { ProjectSummary } from "../projects/summarize";
-import { discoverLocalProjects, upsertProjects, type LocalProject } from "../projects/loader";
+import { type LocalProject } from "../projects/loader";
 import { shouldSkip as shouldSkipBigCo } from "../fetchers/big-co";
 import { getSourceQualityWeights, parseTrendingMembership, sourceKind as sourceKindOf, sourceRank } from "../lib/source-rank";
 import type { UserConfig } from "../scheduler/user-config";
@@ -41,18 +41,6 @@ export async function runAnalysis(
 }
 
 async function runAnalysisInner(runId: number, userId: number) {
-  const githubRoot = process.env.GITHUB_ROOT ?? process.cwd();
-  const settings = await db
-    .select({ extraDocPaths: schema.userSettings.extraDocPaths })
-    .from(schema.userSettings)
-    .where(eq(schema.userSettings.userId, userId))
-    .get();
-  const extraDocPaths = (settings?.extraDocPaths ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const discovered = await discoverLocalProjects(githubRoot, { extraDocPaths });
-  await upsertProjects(discovered, userId);
   const dbProjects = await db
     .select()
     .from(schema.projectProfiles)
