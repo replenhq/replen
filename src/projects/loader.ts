@@ -38,9 +38,12 @@ const DOC_NAMES = [
 const CLAUDE_NAMES = ["CLAUDE.md", "Claude.md", "claude.md"];
 const MANIFEST_NAMES = ["package.json", "pyproject.toml", "Cargo.toml", "go.mod", "Gemfile", "requirements.txt"];
 
+const DEFAULT_AUX_PATTERNS = ["docs/**/*.md"];
+
 export async function discoverLocalProjects(root: string, opts: DiscoverOpts = {}): Promise<LocalProject[]> {
   const entries = await readdir(root, { withFileTypes: true });
-  const extraPatterns = (opts.extraDocPaths ?? []).map((s) => s.trim()).filter(Boolean);
+  const userPatterns = (opts.extraDocPaths ?? []).map((s) => s.trim()).filter(Boolean);
+  const allPatterns = [...DEFAULT_AUX_PATTERNS, ...userPatterns];
   const out: LocalProject[] = [];
   for (const e of entries) {
     if (!e.isDirectory()) continue;
@@ -48,8 +51,8 @@ export async function discoverLocalProjects(root: string, opts: DiscoverOpts = {
     const path = join(root, e.name);
     const docMd = await readFirstExisting(path, DOC_NAMES);
     const claudeMdRaw = await readFirstExisting(path, CLAUDE_NAMES);
-    const extraDocs = extraPatterns.length > 0
-      ? await collectExtraDocs(path, extraPatterns, opts.extraDocsBudget ?? 5, opts.extraDocCharLimit ?? 20_000)
+    const extraDocs = allPatterns.length > 0
+      ? await collectExtraDocs(path, allPatterns, opts.extraDocsBudget ?? 8, opts.extraDocCharLimit ?? 20_000)
       : [];
     const claudeMd = mergeExtraIntoClaudeMd(claudeMdRaw, extraDocs);
     const techSummary = await summarizeTech(path);
