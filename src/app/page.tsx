@@ -171,6 +171,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
         </div>
       </div>
       <LivePipelineStatus
+        key={inFlightRun?.id ?? "idle"}
         initial={{
           inFlight: !!inFlightRun,
           runId: inFlightRun?.id,

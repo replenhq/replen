@@ -29,16 +29,45 @@ const DOC_NAMES = [
   "SPEC.md", "Spec.md", "spec.md",
   "DESIGN.md", "design.md",
   "ARCHITECTURE.md", "Architecture.md", "architecture.md",
+  "CHANGELOG.md", "Changelog.md", "changelog.md",
   "PRODUCT_PLAN.md", "PLAN.md", "plan.md",
   "roadmap.md", "ROADMAP.md", "Roadmap.md",
   "ACTION-PLAN.md", "ACTION_PLAN.md", "action-plan.md",
   "AUDIT.md", "AUDIT-REPORT.md", "FULL-AUDIT-REPORT.md",
   "NOTES.md", "OVERVIEW.md",
 ];
-const CLAUDE_NAMES = ["CLAUDE.md", "Claude.md", "claude.md"];
+const CLAUDE_NAMES = [
+  "CLAUDE.md", "Claude.md", "claude.md",
+  "AGENTS.md", "agents.md",
+  "HANDOVER.md", "Handover.md", "handover.md",
+  "HANDOFF.md", "Handoff.md", "handoff.md",
+  "GEMINI.md", "Gemini.md", "gemini.md",
+  "COPILOT.md", "Copilot.md", "copilot.md",
+  ".cursorrules",
+  ".windsurfrules",
+];
 const MANIFEST_NAMES = ["package.json", "pyproject.toml", "Cargo.toml", "go.mod", "Gemfile", "requirements.txt"];
 
-const DEFAULT_AUX_PATTERNS = ["docs/**/*.md"];
+const DOC_DENY_LIST = new Set([
+  "CONTRIBUTING.md", "Contributing.md", "contributing.md",
+  "CODE_OF_CONDUCT.md", "Code_of_conduct.md", "code_of_conduct.md",
+  "LICENSE", "License", "license",
+  "LICENSE.md", "License.md", "license.md",
+  "LICENSE.txt", "License.txt", "license.txt",
+  "COPYING", "COPYING.md",
+  "NOTICE", "Notice", "notice",
+  "NOTICE.md", "Notice.md", "notice.md",
+  "SECURITY.md", "Security.md", "security.md",
+  "SUPPORT.md", "Support.md", "support.md",
+  "AUTHORS", "AUTHORS.md",
+  "FUNDING.yml",
+]);
+
+const DEFAULT_AUX_PATTERNS = [
+  "docs/**/*.md",
+  ".cursor/rules/**/*.md",
+  "*-SETUP.md",
+];
 
 export async function discoverLocalProjects(root: string, opts: DiscoverOpts = {}): Promise<LocalProject[]> {
   const entries = await readdir(root, { withFileTypes: true });
@@ -49,8 +78,8 @@ export async function discoverLocalProjects(root: string, opts: DiscoverOpts = {
     if (!e.isDirectory()) continue;
     if (e.name.startsWith(".")) continue;
     const path = join(root, e.name);
-    const docMd = await readFirstExisting(path, DOC_NAMES);
-    const claudeMdRaw = await readFirstExisting(path, CLAUDE_NAMES);
+    const docMd = await readAllExisting(path, DOC_NAMES);
+    const claudeMdRaw = await readAllExisting(path, CLAUDE_NAMES);
     const extraDocs = allPatterns.length > 0
       ? await collectExtraDocs(path, allPatterns, opts.extraDocsBudget ?? 8, opts.extraDocCharLimit ?? 20_000)
       : [];
@@ -68,7 +97,7 @@ export async function discoverLocalProjects(root: string, opts: DiscoverOpts = {
       claudeMd,
       techSummary,
       profileHash,
-      active: claudeMd !== null,
+      active: docMd !== null || claudeMd !== null || techSummary !== null,
     });
   }
   return out;
@@ -111,7 +140,9 @@ async function collectExtraDocs(
       return;
     }
     for (const e of entries) {
-      if (e.name.startsWith(".") || e.name === "node_modules") continue;
+      if (e.name === "node_modules") continue;
+      if (e.name.startsWith(".") && e.name !== ".cursor") continue;
+      if (DOC_DENY_LIST.has(e.name)) continue;
       const childRel = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
         await walk(childRel);
@@ -141,14 +172,17 @@ async function collectExtraDocs(
   return collected;
 }
 
-async function readFirstExisting(dir: string, names: string[]): Promise<string | null> {
+async function readAllExisting(dir: string, names: string[]): Promise<string | null> {
+  const parts: string[] = [];
   for (const n of names) {
+    if (DOC_DENY_LIST.has(n)) continue;
     try {
       const buf = await readFile(join(dir, n), "utf8");
-      return buf.slice(0, 20_000);
+      const slice = buf.slice(0, 20_000);
+      parts.push(`# === file: ${n} ===\n${slice}`);
     } catch {}
   }
-  return null;
+  return parts.length > 0 ? parts.join("\n\n") : null;
 }
 
 async function anyExists(dir: string, names: string[]): Promise<boolean> {
