@@ -47,7 +47,6 @@ export const userSettings = sqliteTable(
     dailyCostCapUsd: real("daily_cost_cap_usd").notNull().default(5.0),
     webhookUrl: text("webhook_url"),
     webhookKind: text("webhook_kind").notNull().default("generic"),
-    ingestToken: text("ingest_token"),
     ingestTokenHash: text("ingest_token_hash"),
     ingestTokenExpiresAt: integer("ingest_token_expires_at", { mode: "timestamp" }),
     ingestTokenLastUsedAt: integer("ingest_token_last_used_at", { mode: "timestamp" }),

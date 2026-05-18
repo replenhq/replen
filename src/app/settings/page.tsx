@@ -125,7 +125,6 @@ export default async function SettingsPage({ searchParams }: Params) {
         return await writeUserSecret(u.id, v.url.toString());
       })(),
       webhookKind: ((form.get("webhookKind") as string) || "generic"),
-      ingestToken: null,
       ingestTokenHash: existingPrev?.ingestTokenHash ?? null,
       detectedLanguages: existingPrev?.detectedLanguages ?? null,
       updatedAt: new Date(),
@@ -175,7 +174,6 @@ export default async function SettingsPage({ searchParams }: Params) {
       await db.update(schema.userSettings)
         .set({
           ingestTokenHash: hash,
-          ingestToken: null,
           ingestTokenExpiresAt: expiresAt,
           ingestTokenLastUsedAt: null,
           updatedAt: now,
@@ -185,7 +183,6 @@ export default async function SettingsPage({ searchParams }: Params) {
       await db.insert(schema.userSettings).values({
         userId: u.id,
         ingestTokenHash: hash,
-        ingestToken: null,
         ingestTokenExpiresAt: expiresAt,
         ingestTokenLastUsedAt: null,
         updatedAt: now,
