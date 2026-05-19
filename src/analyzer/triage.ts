@@ -19,9 +19,21 @@ libraries they could pull into their own projects. They are NOT looking for:
   - "AI SDK for company X" repos that are essentially client libraries for a
     big company's paid API
   - Whitepapers / model weights / research dumps with no integration story
+  - **Skill packs / skill collections** for AI coding tools (claude-skills,
+    cursor-rules-collection, agent-skills-*, codex-prompts, etc.). Not an
+    integrate-able component — just a bundle of prompts/instructions.
+  - **Full-stack agentic frameworks** where adoption means rewriting the
+    project against the framework's abstractions, rather than borrowing a
+    focused library. Mark these as category "framework" and reject — if
+    they're genuinely good the reader will hear about them through normal
+    channels (AWS-effect). Replen's value is *under-the-radar specifics*,
+    not the day's viral framework launch. Specific-purpose libraries that
+    solve one problem (a parser, a queue, a vector store, a renderer) are
+    fine, even if they call themselves a "framework" in passing.
 
-DO keep small/new/personal projects (any star count) that look like a tool,
-library, framework, or service the developer could actually plug in.
+DO keep small/new/personal projects (any star count) that look like a
+single-purpose tool, library, or service the developer could actually plug
+in to an existing project without committing to a whole stack.
 
 Decide:
 1. Is this a real, distinct, integrate-able OSS project (not the kinds listed above)?
@@ -31,9 +43,16 @@ Decide:
 Output JSON only, no prose:
 {"keep": boolean, "category": "string", "oneLiner": "string"}
 
-Categories: ai-model, ai-agent, ai-tooling, dev-tooling, infra, web-framework, library, cli, data, security, observability, other.`;
+Categories: ai-model, ai-agent, ai-tooling, dev-tooling, infra, web-framework, library, cli, data, security, observability, skill-pack, framework, other.
+
+If category is "skill-pack" or "framework", keep MUST be false.`;
 
 export async function triage(safety: SafetyReport): Promise<TriageVerdict> {
+  const quick = quickRejectByName(safety.meta);
+  if (quick) {
+    return { shouldReason: false, oneLiner: quick.reason, category: quick.category };
+  }
+
   const userText = `Repo: ${safety.meta.owner}/${safety.meta.name}
 Stars: ${safety.meta.stars} | Age: ${safety.ageDays}d | Last push: ${safety.daysSincePush}d ago | Contributors: ${safety.contributorCount}
 Language: ${safety.meta.language ?? "?"} | License: ${safety.meta.license ?? "?"}
@@ -55,15 +74,53 @@ ${sanitizeUntrusted(safety.readmeMd.slice(0, 8000), "REPO_README")}`;
   return parseTriage(text);
 }
 
+function quickRejectByName(meta: { owner: string; name: string; description: string | null }): { reason: string; category: string } | null {
+  const name = meta.name.toLowerCase();
+  const desc = (meta.description ?? "").toLowerCase();
+  const fullName = `${meta.owner}/${meta.name}`.toLowerCase();
+
+  if (name.startsWith("awesome-") || name === "awesome") {
+    return { reason: "Awesome-list (no integrate-able component)", category: "other" };
+  }
+
+  if (/(^|[-_])skills?(-pack|-collection|-bundle|-kit)?$/.test(name)) {
+    return { reason: "Skill pack — not an integrate-able component", category: "skill-pack" };
+  }
+  if (/(^|[-_])(agent|claude|cursor|codex|copilot|windsurf|aider|cline)[-_]skills?/.test(name)) {
+    return { reason: "AI-tool skill pack — not an integrate-able component", category: "skill-pack" };
+  }
+  if (/(^|[-_])(rules|prompts)[-_](pack|collection|bundle|library|repo)/.test(name)) {
+    return { reason: "Prompt/rules pack — not an integrate-able component", category: "skill-pack" };
+  }
+  if (/(skills?|prompts?|rules?) for (claude|cursor|codex|copilot|windsurf|aider)/.test(desc)) {
+    return { reason: "Skill / prompt collection — not an integrate-able component", category: "skill-pack" };
+  }
+  if (/collection of (skills?|prompts?|rules?|instructions?)/.test(desc)) {
+    return { reason: "Skill / prompt collection — not an integrate-able component", category: "skill-pack" };
+  }
+
+  if (/^free-(claude|gpt|chatgpt|cursor|copilot)/.test(name)) {
+    return { reason: "Free-wrapper around paid product — not an integrate-able component", category: "other" };
+  }
+
+  void fullName;
+
+  return null;
+}
+
+const NEVER_KEEP_CATEGORIES = new Set(["skill-pack", "framework"]);
+
 function parseTriage(text: string): TriageVerdict {
   const jsonMatch = text.match(/\{[\s\S]*\}/);
   if (!jsonMatch) return { shouldReason: false, oneLiner: "(triage parse failed)", category: "other" };
   try {
     const o = JSON.parse(jsonMatch[0]);
+    const category = String(o.category ?? "other");
+    const shouldReason = NEVER_KEEP_CATEGORIES.has(category) ? false : !!o.keep;
     return {
-      shouldReason: !!o.keep,
+      shouldReason,
       oneLiner: String(o.oneLiner ?? "").slice(0, 280),
-      category: String(o.category ?? "other"),
+      category,
     };
   } catch {
     return { shouldReason: false, oneLiner: "(triage parse failed)", category: "other" };
