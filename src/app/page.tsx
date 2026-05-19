@@ -299,6 +299,25 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
                         Scouted
                       </a>
                     )}
+                    {m.discoveryMode === "prune" && (
+                      <a
+                        href="/?discovery=prune"
+                        className="tag"
+                        style={{ background: "#fef2f2", color: "#991b1b", textDecoration: "none" }}
+                        title="Flagged dependency: Replen detected this dep is stale, dead, or archived upstream. Click to show only prune suggestions."
+                      >
+                        🪓 Prune
+                      </a>
+                    )}
+                    {m.discoveryMode === "prune" && m.prunedDepName && (
+                      <span
+                        className="tag"
+                        style={{ background: "rgba(255,255,255,0.04)", color: "var(--dim)", fontFamily: "ui-monospace, monospace" }}
+                        title={`Ecosystem: ${m.prunedDepEcosystem ?? "?"}${m.prunedDepVersion ? ` · constraint: ${m.prunedDepVersion}` : ""}`}
+                      >
+                        {m.prunedDepAction === "replace" ? "replace" : "drop"} <strong style={{ color: "var(--fg)" }}>{m.prunedDepName}</strong>
+                      </span>
+                    )}
                     {srcKind && srcKind !== "gh-targeted" && <span className="tag">via {srcKind}</span>}
                     {m.integrationApproach && m.integrationApproach !== "n/a" && (
                       <a

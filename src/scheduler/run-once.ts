@@ -16,6 +16,7 @@ import {
 } from "../projects/search-vectors";
 import { probeActivity } from "../projects/activity";
 import { summariseActivity, needsActivityRefresh } from "../projects/activity-summary";
+import { runPruneSuggestions } from "../projects/run-prune-suggestions";
 import { totalCostUsd } from "../lib/pricing";
 import { recordEvent } from "./events";
 import { readUserSecret } from "../lib/user-secrets";
@@ -126,6 +127,13 @@ async function executePipeline(
     const analysis = await runAnalysis(runId, userId, cfg);
     reposAnalyzed = analysis.reposAnalyzed;
     matchesCreated = analysis.matchesCreated;
+    try {
+      const pruneResult = await runPruneSuggestions(runId, userId);
+      matchesCreated += pruneResult.matchesCreated;
+    } catch (e) {
+      if (e instanceof LlmQuotaError) throw e;
+      console.warn(`[pipeline] user=${userId} prune suggestions failed:`, e);
+    }
     emailSent = await sendDigestEmail(runId, userId, cfg);
     if (settings?.webhookUrl) {
       try {
