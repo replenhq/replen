@@ -341,8 +341,11 @@ async function runAnalysisInner(runId: number, userId: number) {
         trendingWindows ? { trendingWindows } : null,
       );
 
+      const candidateSourceKind = bestSourceByKey.get(t.key) ?? null;
+      const SOCIAL_KINDS = new Set(["hn", "reddit", "threads", "tiktok"]);
+      const floor = candidateSourceKind && SOCIAL_KINDS.has(candidateSourceKind) ? 30 : 50;
       for (const pa of reasoning.perProject) {
-        if ((pa.relevanceScore ?? 0) < 50) continue;
+        if ((pa.relevanceScore ?? 0) < floor) continue;
         const project = projectsForReasoning.find((p) => p.slug === pa.projectSlug);
         if (project && !project.included) {
           console.warn(`[analyze] dropping match: project ${project.slug} not included`);
