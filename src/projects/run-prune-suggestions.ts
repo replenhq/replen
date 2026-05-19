@@ -2,6 +2,7 @@ import { db, schema } from "../db/client";
 import { and, eq } from "drizzle-orm";
 import { recordEvent } from "../scheduler/events";
 import { parseManifests } from "./manifest-parser";
+import { fetchFile, GitHubApiError } from "../github/repo-content";
 import {
   probeDepHealth,
   mapWithConcurrency,
@@ -18,7 +19,7 @@ import { LlmQuotaError } from "../analyzer/llm";
 
 const MAX_LLM_CALLS_PER_RUN = parseInt(process.env.PRUNE_MAX_LLM_PER_RUN ?? "20", 10);
 
-export async function runPruneSuggestions(runId: number, userId: number): Promise<{ matchesCreated: number }> {
+export async function runPruneSuggestions(runId: number, userId: number, ghToken: string | undefined): Promise<{ matchesCreated: number }> {
   const projects = await db
     .select()
     .from(schema.projectProfiles)
@@ -28,6 +29,10 @@ export async function runPruneSuggestions(runId: number, userId: number): Promis
       eq(schema.projectProfiles.included, true),
     ));
   if (projects.length === 0) return { matchesCreated: 0 };
+  if (!ghToken) {
+    void recordEvent(runId, userId, "scan", "Prune skipped: no GitHub PAT on /settings");
+    return { matchesCreated: 0 };
+  }
 
   let llmCallsThisRun = 0;
   let totalMatches = 0;
@@ -38,7 +43,26 @@ export async function runPruneSuggestions(runId: number, userId: number): Promis
       break;
     }
 
-    const manifest = await parseManifests(p.path);
+    if (!p.githubFullName || !/^[\w.-]+\/[\w.-]+$/.test(p.githubFullName)) continue;
+    const [pOwner, pName] = p.githubFullName.split("/");
+
+    let manifest;
+    try {
+      manifest = await parseManifests(async (filename) => {
+        try { return await fetchFile(pOwner, pName, filename, ghToken); }
+        catch (e) {
+          if (e instanceof GitHubApiError && (e.status === 403 || e.status === 429)) throw e;
+          return null;
+        }
+      });
+    } catch (e) {
+      if (e instanceof GitHubApiError) {
+        void recordEvent(runId, userId, "scan", `Prune: GitHub API ${e.status} fetching manifests for ${p.slug} — pausing`);
+        break;
+      }
+      console.warn(`[prune] ${p.slug} manifest fetch failed:`, e);
+      continue;
+    }
     if (!manifest.hasManifest || manifest.deps.length === 0) {
       continue;
     }

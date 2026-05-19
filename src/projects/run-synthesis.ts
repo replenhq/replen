@@ -1,5 +1,5 @@
 import { db, schema } from "../db/client";
-import { and, eq, gt, inArray, ne } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, ne, isNull } from "drizzle-orm";
 import { recordEvent } from "../scheduler/events";
 import { findClusters, type Cluster } from "./synthesis-cluster";
 import { synthesiseInsight, type SynthesisMatch, type SynthesisProjectContext } from "./synthesise-insight";
@@ -7,7 +7,10 @@ import { LlmQuotaError } from "../analyzer/llm";
 import type { ProjectSummary } from "./summarize";
 import type { ProjectActivitySummary } from "./activity-summary";
 
+const SYNTHESIS_LOOKBACK_DAYS = 7;
+
 export async function runSynthesis(runId: number, userId: number): Promise<{ insightsCreated: number }> {
+  const since = new Date(Date.now() - SYNTHESIS_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
   const matchRows = await db
     .select({
       id: schema.matches.id,
@@ -29,7 +32,9 @@ export async function runSynthesis(runId: number, userId: number): Promise<{ ins
     .innerJoin(schema.repos, eq(schema.matches.repoId, schema.repos.id))
     .where(and(
       eq(schema.matches.userId, userId),
-      eq(schema.matches.runId, runId),
+      gte(schema.matches.createdAt, since),
+      ne(schema.matches.userStatus, "hidden"),
+      isNull(schema.matches.archivedAt),
     ));
 
   if (matchRows.length < 3) {

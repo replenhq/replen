@@ -2,7 +2,7 @@ import { db, schema } from "../db/client";
 import { and, eq, gte, sql } from "drizzle-orm";
 import { runFetchers } from "../fetchers";
 import { runAnalysis } from "../analyzer/pipeline";
-import { discoverLocalProjects, upsertProjects } from "../projects/loader";
+import { discoverProjectsForUser, upsertProjects } from "../projects/loader";
 import { sendDigestEmail } from "../email/send";
 import { sendHighRelevanceWebhook } from "../email/webhook";
 import { resolveUserConfig, type UserConfig } from "./user-config";
@@ -14,7 +14,8 @@ import {
   vectorsNeedRegeneration,
   VECTORS_PROMPT_VERSION,
 } from "../projects/search-vectors";
-import { probeActivity } from "../projects/activity";
+import { probeActivityViaApi } from "../github/activity-via-api";
+import { GitHubApiError } from "../github/repo-content";
 import { summariseActivity, needsActivityRefresh } from "../projects/activity-summary";
 import { runPruneSuggestions } from "../projects/run-prune-suggestions";
 import { runSynthesis } from "../projects/run-synthesis";
@@ -108,8 +109,8 @@ async function executePipeline(
 
   beginUsageTracking();
   try {
-    void recordEvent(runId, userId, "scan", "Loading project profiles from local docs…");
-    await loadProjectsForUser(userId).catch((e) =>
+    void recordEvent(runId, userId, "scan", "Loading project profiles from GitHub…");
+    await loadProjectsForUser(runId, userId, cfg).catch((e) =>
       console.warn(`[pipeline] user=${userId} project load failed:`, e),
     );
     await refreshStaleProjectSummaries(runId, userId).catch((e) =>
@@ -129,7 +130,7 @@ async function executePipeline(
     reposAnalyzed = analysis.reposAnalyzed;
     matchesCreated = analysis.matchesCreated;
     try {
-      const pruneResult = await runPruneSuggestions(runId, userId);
+      const pruneResult = await runPruneSuggestions(runId, userId, cfg.githubToken);
       matchesCreated += pruneResult.matchesCreated;
     } catch (e) {
       if (e instanceof LlmQuotaError) throw e;
@@ -221,8 +222,11 @@ export async function runPipeline() {
   await Promise.all(workers);
 }
 
-async function loadProjectsForUser(userId: number): Promise<void> {
-  const githubRoot = process.env.GITHUB_ROOT ?? process.cwd();
+async function loadProjectsForUser(runId: number, userId: number, cfg: UserConfig): Promise<void> {
+  if (!cfg.githubToken) {
+    void recordEvent(runId, userId, "scan", "Project load skipped: no GitHub PAT on /settings");
+    return;
+  }
   const settings = await db
     .select({ extraDocPaths: schema.userSettings.extraDocPaths })
     .from(schema.userSettings)
@@ -232,8 +236,16 @@ async function loadProjectsForUser(userId: number): Promise<void> {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const discovered = await discoverLocalProjects(githubRoot, { extraDocPaths });
-  await upsertProjects(discovered, userId);
+  const { projects, skippedNoRepo } = await discoverProjectsForUser(userId, cfg.githubToken, { extraDocPaths });
+  await upsertProjects(projects, userId);
+  if (skippedNoRepo.length > 0) {
+    void recordEvent(
+      runId,
+      userId,
+      "scan",
+      `Project load: ${skippedNoRepo.length} project(s) need a GitHub repo set on /projects: ${skippedNoRepo.slice(0, 5).join(", ")}${skippedNoRepo.length > 5 ? `, +${skippedNoRepo.length - 5} more` : ""}`,
+    );
+  }
 }
 
 async function refreshStaleProjectSummaries(runId: number, userId: number): Promise<void> {
@@ -352,43 +364,56 @@ async function refreshStaleSearchVectors(runId: number, userId: number): Promise
 }
 
 async function refreshStaleActivity(runId: number, userId: number, cfg: UserConfig): Promise<void> {
+  if (!cfg.githubToken) {
+    void recordEvent(runId, userId, "scan", "Activity refresh skipped: no GitHub PAT on /settings");
+    return;
+  }
   const projects = await db
     .select()
     .from(schema.projectProfiles)
     .where(and(eq(schema.projectProfiles.userId, userId), eq(schema.projectProfiles.active, true)));
   if (projects.length === 0) return;
+  const token = cfg.githubToken;
 
   let regenerated = 0;
+  const rateLimitBox: { value: { retryAfterMs: number | undefined } | null } = { value: null };
   const ACTIVITY_CONCURRENCY = 3;
   let cursor = 0;
   const refreshOne = async () => {
     while (cursor < projects.length) {
       const idx = cursor++;
       const p = projects[idx];
+      if (rateLimitBox.value) return;
 
-      let currentHeadSha: string | null = null;
-      try {
-        const quick = await probeActivity(p.path, {});
-        currentHeadSha = quick.headSha;
-      } catch {
+      if (!p.githubFullName || !/^[\w.-]+\/[\w.-]+$/.test(p.githubFullName)) {
         continue;
       }
+      const [owner, repoName] = p.githubFullName.split("/");
+
+      let activity;
+      try {
+        activity = await probeActivityViaApi(owner, repoName, token);
+      } catch (e) {
+        if (e instanceof GitHubApiError && (e.status === 403 || e.status === 429)) {
+          rateLimitBox.value = { retryAfterMs: e.retryAfterMs };
+          return;
+        }
+        console.warn(`[pipeline] user=${userId} activity probe for ${p.slug} (${p.githubFullName}) failed:`, e);
+        continue;
+      }
+      if (!activity.isGitRepo) continue;
 
       const decision = needsActivityRefresh({
         activityJson: p.activityJson ?? null,
         activityGeneratedAt: p.activityGeneratedAt ?? null,
         activityHeadSha: p.activityHeadSha ?? null,
-        currentHeadSha,
+        currentHeadSha: activity.headSha,
       });
       if (!decision.regen) continue;
 
       void recordEvent(runId, userId, "scan", `Refreshing activity for ${p.slug} (${decision.reason})`);
 
       try {
-        const activity = await probeActivity(p.path, {
-          githubFullName: p.githubFullName,
-          ghToken: cfg.githubToken,
-        });
         const summary = await summariseActivity(activity, p.name, p.slug, {
           sensitivity: (p.sensitivity as "low" | "high") ?? "low",
         });
@@ -404,13 +429,22 @@ async function refreshStaleActivity(runId: number, userId: number, cfg: UserConf
         regenerated++;
       } catch (e) {
         if (e instanceof LlmQuotaError) throw e;
-        console.warn(`[pipeline] user=${userId} activity for ${p.slug} failed:`, e);
+        console.warn(`[pipeline] user=${userId} activity summarise for ${p.slug} failed:`, e);
       }
     }
   };
   await Promise.allSettled(
     Array.from({ length: Math.min(ACTIVITY_CONCURRENCY, projects.length) }, () => refreshOne()),
   );
+  if (rateLimitBox.value) {
+    const waitSec = rateLimitBox.value.retryAfterMs ? Math.ceil(rateLimitBox.value.retryAfterMs / 1000) : null;
+    void recordEvent(
+      runId,
+      userId,
+      "scan",
+      `Activity refresh paused: GitHub API rate-limited${waitSec ? ` (retry in ${waitSec}s)` : ""}`,
+    );
+  }
   if (regenerated > 0) {
     void recordEvent(runId, userId, "scan", `Activity refreshed for ${regenerated} project(s)`);
   }
