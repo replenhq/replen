@@ -22,6 +22,7 @@ export type LocalProject = {
   included?: boolean;
   sensitivity?: "low" | "high";
   llmProvider?: "auto" | "deepseek" | "anthropic";
+  activitySummary?: import("./activity-summary").ProjectActivitySummary | null;
 };
 
 const DOC_NAMES = [
