@@ -376,3 +376,24 @@ export const digestRuns = sqliteTable(
     idxUserTime: index("idx_digest_runs_user_time").on(t.userId, t.startedAt),
   })
 );
+
+export const matchInsights = sqliteTable(
+  "match_insights",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    runId: integer("run_id").notNull(),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    bodyMd: text("body_md").notNull(),
+    evidenceMatchIds: text("evidence_match_ids").notNull(),
+    primaryProjectSlug: text("primary_project_slug"),
+    themes: text("themes"),
+    userStatus: text("user_status").notNull().default("unread"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxUserRun: index("idx_insights_user_run").on(t.userId, t.runId),
+    idxUserCreated: index("idx_insights_user_created").on(t.userId, t.createdAt),
+  })
+);

@@ -17,6 +17,7 @@ import {
 import { probeActivity } from "../projects/activity";
 import { summariseActivity, needsActivityRefresh } from "../projects/activity-summary";
 import { runPruneSuggestions } from "../projects/run-prune-suggestions";
+import { runSynthesis } from "../projects/run-synthesis";
 import { totalCostUsd } from "../lib/pricing";
 import { recordEvent } from "./events";
 import { readUserSecret } from "../lib/user-secrets";
@@ -133,6 +134,12 @@ async function executePipeline(
     } catch (e) {
       if (e instanceof LlmQuotaError) throw e;
       console.warn(`[pipeline] user=${userId} prune suggestions failed:`, e);
+    }
+    try {
+      await runSynthesis(runId, userId);
+    } catch (e) {
+      if (e instanceof LlmQuotaError) throw e;
+      console.warn(`[pipeline] user=${userId} synthesis failed:`, e);
     }
     emailSent = await sendDigestEmail(runId, userId, cfg);
     if (settings?.webhookUrl) {
