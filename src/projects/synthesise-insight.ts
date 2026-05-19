@@ -29,7 +29,7 @@ export type SynthesisInput = {
   cluster: Cluster;
   matches: SynthesisMatch[];
   projects: SynthesisProjectContext[];
-  sensitivity: "low" | "high";
+  provider: "deepseek" | "anthropic";
 };
 
 export type SynthesisOutput = {
@@ -74,15 +74,10 @@ OUTPUT JSON ONLY:
 }`;
 
 export async function synthesiseInsight(input: SynthesisInput): Promise<SynthesisOutput | null> {
-  let provider: "deepseek" | "anthropic";
-  if (input.sensitivity === "high") {
-    if (!hasAnthropicKey()) {
-      console.warn(`[synth] cluster kind=${input.cluster.kind} matches=${input.cluster.matchIds.length}: high-sensitivity but no Anthropic key, skipping`);
-      return null;
-    }
-    provider = "anthropic";
-  } else {
-    provider = "deepseek";
+  const provider = input.provider;
+  if (provider === "anthropic" && !hasAnthropicKey()) {
+    console.warn(`[synth] cluster kind=${input.cluster.kind} matches=${input.cluster.matchIds.length}: provider=anthropic but no Anthropic key, skipping`);
+    return null;
   }
   const model = provider === "anthropic" ? reasoningModelHigh() : reasoningModel();
 

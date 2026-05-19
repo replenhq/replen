@@ -9,7 +9,7 @@ export const BIG_CO_OWNERS = new Set<string>([
   "vuejs", "facebook", "vercel-labs", "shadcn-ui",
 ]);
 
-export const STAR_CEILING = parseInt(process.env.REPLEN_STAR_CEILING ?? "30000", 10);
+export const STAR_CEILING = parseInt(process.env.REPLEN_STAR_CEILING ?? "120000", 10);
 
 export function isBigCoOwner(owner: string): boolean {
   return BIG_CO_OWNERS.has(owner.toLowerCase());
