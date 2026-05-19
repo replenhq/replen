@@ -20,6 +20,15 @@
 
 * { box-sizing: border-box; }
 
+html, body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+img, video, iframe, embed, object, svg {
+  max-width: 100%;
+}
+
 body {
   margin: 0; background: var(--bg); color: var(--fg);
   font-family: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
@@ -216,6 +225,20 @@ header .user a { padding: 0 4px; }
 
 h1 { margin-top: 0; font-size: 24px; letter-spacing: -0.02em; }
 
+.feed-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.feed-header-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
 .feed-title {
   margin: 0;
   flex: 1;
@@ -225,6 +248,7 @@ h1 { margin-top: 0; font-size: 24px; letter-spacing: -0.02em; }
   letter-spacing: -0.025em;
   line-height: 1.1;
   color: var(--fg);
+  white-space: nowrap;
 }
 
 .project-tag {
@@ -430,8 +454,19 @@ td.path {
   .pipeline-log-line { word-break: break-word; overflow-wrap: break-word; }
 }
 
+@media (max-width: 720px) {
+  .feed-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .feed-header-actions {
+    align-self: flex-end;
+  }
+}
+
 @media (max-width: 380px) {
   main { padding: 10px; }
   header { margin: 8px 6px 12px; padding: 7px 10px; }
-  .feed-title { font-size: clamp(20px, 6vw, 24px); }
+  .feed-title { font-size: clamp(18px, 5.5vw, 22px); }
 }
