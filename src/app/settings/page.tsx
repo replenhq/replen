@@ -3,6 +3,7 @@ import { and, eq, gte, isNotNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/current-user";
+import { requireWritableUser } from "@/lib/auth/demo-mode";
 import { hashIngestToken } from "@/lib/crypto";
 import { writeUserSecret } from "@/lib/user-secrets";
 import { autoDetectAndStoreRepos } from "@/lib/github-repo-detect";
@@ -86,7 +87,7 @@ export default async function SettingsPage({ searchParams }: Params) {
 
   async function save(form: FormData) {
     "use server";
-    const u = await requireUser();
+    const u = await requireWritableUser();
     const existingPrev = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, u.id)).get();
     const newToken = (form.get("githubToken") as string || "").trim();
     const provider = ((form.get("provider") as string) || "").toLowerCase();
@@ -197,7 +198,7 @@ export default async function SettingsPage({ searchParams }: Params) {
 
   async function rotateIngestToken() {
     "use server";
-    const u = await requireUser();
+    const u = await requireWritableUser();
     const fresh = "ing_" + randomBytes(24).toString("base64url");
     const hash = hashIngestToken(fresh);
     const now = new Date();
@@ -324,20 +325,20 @@ export default async function SettingsPage({ searchParams }: Params) {
 
         <details style={settingsAdvancedDetails}>
           <summary style={settingsSectionSummary}>
-            Sensitive projects (Anthropic-only slot)
+            Sensitive projects (separate provider slot)
             {sensitiveKeySet && <span style={settingsBadge}>configured</span>}
           </summary>
           <div style={{ padding: "12px 16px" }}>
             <p style={settingsHelp}>
-              Some projects you mark as &ldquo;high sensitivity&rdquo; on <a href="/projects">/projects</a> route through this separate slot. Leave blank if no projects need it. Anthropic by default.
+              Some projects you mark as &ldquo;high sensitivity&rdquo; on <a href="/projects">/projects</a> route through this separate slot &mdash; useful if you want a different provider, region, or self-hosted endpoint for that traffic. Any provider works; pick the wire format your endpoint speaks. Leave blank if no projects need it.
             </p>
-            <Field label="API key" name="llmSensitiveApiKey" value={s?.llmSensitiveApiKey ?? ""} type="password" placeholder="sk-ant-…" statusBadge={sensitiveStatus} />
-            <Field label="Base URL" name="llmSensitiveBaseUrl" value={rawSettings?.llmSensitiveBaseUrl ?? ""} type="url" placeholder="https://api.anthropic.com" />
-            <Field label="Model" name="llmSensitiveModel" value={rawSettings?.llmSensitiveModel ?? ""} placeholder="claude-sonnet-4-6" />
+            <Field label="API key" name="llmSensitiveApiKey" value={s?.llmSensitiveApiKey ?? ""} type="password" placeholder="sk-…" statusBadge={sensitiveStatus} />
+            <Field label="Base URL" name="llmSensitiveBaseUrl" value={rawSettings?.llmSensitiveBaseUrl ?? ""} type="url" placeholder="https://api.your-provider.com" />
+            <Field label="Model" name="llmSensitiveModel" value={rawSettings?.llmSensitiveModel ?? ""} placeholder="provider-model-id" />
             <label style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
               <span style={{ fontSize: 13 }}>Wire format</span>
               <select name="llmSensitiveWireFormat" defaultValue={rawSettings?.llmSensitiveWireFormat ?? "anthropic"} style={{ padding: 6, maxWidth: 360 }}>
-                <option value="anthropic">Anthropic /v1/messages (default)</option>
+                <option value="anthropic">Anthropic /v1/messages</option>
                 <option value="openai-compatible">OpenAI-compatible /chat/completions</option>
               </select>
             </label>

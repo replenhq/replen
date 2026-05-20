@@ -3,16 +3,18 @@ import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth/current-user";
+import { requireWritableUser } from "@/lib/auth/demo-mode";
 import { writeUserSecret } from "@/lib/user-secrets";
 import { autoDetectAndStoreRepos } from "@/lib/github-repo-detect";
 import { startPipelineForUser } from "@/scheduler/run-once";
 
 export const dynamic = "force-dynamic";
 
-export default async function Welcome({ searchParams }: { searchParams: Promise<{ err?: string }> }) {
+export default async function Welcome({ searchParams }: { searchParams: Promise<{ err?: string; returnTo?: string }> }) {
   const user = await requireUser();
   const sp = await searchParams;
   const err = sp.err;
+  const returnTo = isSafeReturnTo(sp.returnTo ?? "") ? sp.returnTo! : null;
   const settings = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, user.id)).get();
   const hasGithub = !!(settings?.githubToken || settings?.githubWriteToken);
   const hasLlm = !!(settings?.llmPrimaryApiKey || settings?.deepseekApiKey || settings?.anthropicApiKey || settings?.llmSensitiveApiKey);
@@ -21,7 +23,7 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
     .from(schema.digestRuns)
     .where(eq(schema.digestRuns.userId, user.id))
     .get();
-  if (hasGithub && hasLlm && hasRun) redirect("/");
+  if (hasGithub && hasLlm && hasRun) redirect(returnTo ?? "/");
 
   return (
     <main style={{ maxWidth: 600, margin: "60px auto", padding: "0 20px" }}>
@@ -44,6 +46,7 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
       )}
 
       <form action={saveOnboarding}>
+        {returnTo && <input type="hidden" name="returnTo" value={returnTo} />}
         <Section
           number={1}
           title="Connect GitHub"
@@ -146,10 +149,12 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
 
 async function saveOnboarding(form: FormData) {
   "use server";
-  const u = await requireUser();
+  const u = await requireWritableUser();
   const githubToken = ((form.get("githubToken") as string) ?? "").trim();
   const llmApiKey = ((form.get("llmApiKey") as string) ?? "").trim();
   const provider = ((form.get("provider") as string) ?? "deepseek").toLowerCase();
+  const returnToRaw = ((form.get("returnTo") as string) ?? "").trim();
+  const returnTo = isSafeReturnTo(returnToRaw) ? returnToRaw : null;
 
   const existing = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, u.id)).get();
   const wantGithubSave = !!githubToken;
@@ -215,7 +220,16 @@ async function saveOnboarding(form: FormData) {
   void startPipelineForUser(u.id).catch((e) => console.error("[welcome] first run failed", e));
 
   revalidatePath("/");
-  redirect("/");
+  redirect(returnTo ?? "/");
+}
+
+function isSafeReturnTo(raw: string): boolean {
+  if (!raw) return false;
+  if (raw.length > 512) return false;
+  if (!raw.startsWith("/")) return false;
+  if (raw.startsWith("//")) return false;
+  if (!/^\/[A-Za-z0-9/\-._~%?=&#+:,()@!$;*'[\]]*$/.test(raw)) return false;
+  return true;
 }
 
 async function validateGithubToken(token: string): Promise<boolean> {

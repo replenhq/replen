@@ -1,23 +1,30 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   GoogleAuthProvider,
   GithubAuthProvider,
   sendSignInLinkToEmail,
   signInWithPopup,
 } from "firebase/auth";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { auth } from "@/lib/firebase/client";
 
 const EMAIL_STORAGE_KEY = "replen:emailForSignIn";
 
 export default function LoginPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [mode, setMode] = useState<"oauth" | "email-form" | "email-sent">("oauth");
   const [busy, setBusy] = useState<"google" | "github" | "email" | null>(null);
+  const [returnTo, setReturnTo] = useState<string | null>(null);
+
+  useEffect(() => {
+    const r = searchParams.get("returnTo") ?? searchParams.get("redirect") ?? null;
+    if (r && r.startsWith("/") && !r.startsWith("//")) setReturnTo(r);
+  }, [searchParams]);
 
   async function oauthSignIn(provider: "google" | "github") {
     setBusy(provider);
@@ -27,7 +34,10 @@ export default function LoginPage() {
         ? new GoogleAuthProvider()
         : new GithubAuthProvider();
       await signInWithPopup(auth, p);
-      router.push("/login/callback?from=oauth");
+      const cbUrl = returnTo
+        ? `/login/callback?from=oauth&returnTo=${encodeURIComponent(returnTo)}`
+        : "/login/callback?from=oauth";
+      router.push(cbUrl);
     } catch (e) {
       setErr(prettyErr(e));
     } finally {
@@ -40,7 +50,10 @@ export default function LoginPage() {
     setBusy("email");
     setErr(null);
     try {
-      const url = `${window.location.origin}/login/callback`;
+      const cbBase = `${window.location.origin}/login/callback`;
+      const url = returnTo
+        ? `${cbBase}?returnTo=${encodeURIComponent(returnTo)}`
+        : cbBase;
       await sendSignInLinkToEmail(auth, email, { url, handleCodeInApp: true });
       window.localStorage.setItem(EMAIL_STORAGE_KEY, email);
       setMode("email-sent");

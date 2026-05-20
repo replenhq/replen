@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { authMiddleware, redirectToLogin } from "next-firebase-auth-edge";
 import { authConfig } from "@/lib/auth/config";
 
-const PUBLIC_PATHS = ["/login", "/api/login", "/api/logout"];
+const PUBLIC_PATHS = ["/login", "/api/login", "/api/logout", "/signed-out", "/demo"];
 
 function isPublic(pathname: string) {
   if (pathname.startsWith("/_next/") || pathname.includes(".")) return true;

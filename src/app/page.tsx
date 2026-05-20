@@ -9,6 +9,9 @@ import { Icon } from "@/components/Icons";
 import { LivePipelineStatus } from "@/components/LivePipelineStatus";
 import { RefreshButton } from "@/components/RefreshButton";
 import { InsightsStrip } from "@/components/InsightsStrip";
+import { isDemoUser } from "@/lib/auth/demo-mode";
+import { DemoMatchActions } from "@/components/DemoMatchActions";
+import { DemoStreamerProvider, DemoStreamerButton, DemoStreamerLog } from "@/components/DemoStreamer";
 import { SparseDocsCards, buildSparseProject, type SparseProject } from "@/components/SparseDocsCards";
 import { assessDocSparsity } from "@/projects/self-improvement";
 import { formatTimestampToMinute } from "@/lib/format-date";
@@ -250,16 +253,22 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
     return sb - sa;
   });
 
-  return (
+  const demoMode = isDemoUser(user);
+
+  const feedBody = (
     <>
       <div className="feed-header">
         <h1 className="feed-title">
           What could you make better today<span style={{ color: "var(--amber)" }}>?</span>
         </h1>
         <div className="feed-header-actions">
-          <form action={runPipelineNow}>
-            <RefreshButton inFlightAt={inFlightRun?.startedAt?.toISOString() ?? null} />
-          </form>
+          {demoMode ? (
+            <DemoStreamerButton />
+          ) : (
+            <form action={runPipelineNow}>
+              <RefreshButton inFlightAt={inFlightRun?.startedAt?.toISOString() ?? null} />
+            </form>
+          )}
           <div className="meta" style={{ fontSize: 12 }}>
             {lastRunAt
               ? `Last run: ${formatTimestampToMinute(lastRunAt)}`
@@ -267,17 +276,20 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
           </div>
         </div>
       </div>
-      <LivePipelineStatus
-        key={inFlightRun?.id ?? "idle"}
-        initial={{
-          inFlight: !!inFlightRun,
-          runId: inFlightRun?.id,
-          startedAt: inFlightRun?.startedAt?.toISOString(),
-          candidates: 0,
-          matches: 0,
-          events: [],
-        }}
-      />
+      {demoMode && <DemoStreamerLog />}
+      {!demoMode && (
+        <LivePipelineStatus
+          key={inFlightRun?.id ?? "idle"}
+          initial={{
+            inFlight: !!inFlightRun,
+            runId: inFlightRun?.id,
+            startedAt: inFlightRun?.startedAt?.toISOString(),
+            candidates: 0,
+            matches: 0,
+            events: [],
+          }}
+        />
+      )}
       {quotaSlot && !inFlightRun && (
         <div
           role="alert"
@@ -445,7 +457,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
                   <div className="writeup">{writeup}</div>
                   {candidate && <SourcePost candidate={candidate} />}
                   <PersonalNote matchId={m.id} value={m.personalNote ?? ""} />
+                  {demoMode ? (
+                    <DemoMatchActions isGA={isGA} hasProject={!!project} />
+                  ) : (
                   <div className="actions">
+                    <>
                     {!isSaved && !isGA && (
                       <form className="inline" action={async () => { "use server"; await setMatchStatus(m.id, "starred"); }}>
                         <button className="primary" type="submit" title="Star to open a handoff PR in your project's repo">
@@ -495,7 +511,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
                         <Icon name="hide" /> Hide
                       </button>
                     </form>
+                    </>
                   </div>
+                  )}
                 </div>
               );
             })}
@@ -519,6 +537,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
       })}
     </>
   );
+
+  return demoMode
+    ? <DemoStreamerProvider>{feedBody}</DemoStreamerProvider>
+    : feedBody;
 }
 
 function integrationApproachLabel(a: string | null): string {
