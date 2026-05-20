@@ -23,22 +23,27 @@ if (existsSync(absPath)) {
     console.warn(`[db] chmod 0600 on ${absPath} failed: ${(e as Error).message}`);
   }
 }
-await client.execute("PRAGMA busy_timeout = 8000");
-await client.execute("PRAGMA journal_mode = WAL");
 export const db = drizzle(client, { schema });
 export { schema };
 
-await client.execute({
-  sql: `UPDATE digest_runs
-        SET finished_at = strftime('%s','now'),
-            error_log = COALESCE(error_log, 'reaped on startup - previous process died before completion')
-        WHERE finished_at IS NULL
-          AND started_at < strftime('%s','now') - 1800`,
-  args: [],
-}).catch((e) => console.error("[db] orphan reaper failed:", e));
+const IS_BUILD = process.env.NEXT_PHASE === "phase-production-build";
 
-if (process.env.ENCRYPTION_KEY) {
-  await rewrapV1Secrets().catch((e) => console.error("[db] v1→v2 rewrap failed:", (e as Error).message));
+if (!IS_BUILD) {
+  await client.execute("PRAGMA busy_timeout = 8000");
+  await client.execute("PRAGMA journal_mode = WAL");
+
+  await client.execute({
+    sql: `UPDATE digest_runs
+          SET finished_at = strftime('%s','now'),
+              error_log = COALESCE(error_log, 'reaped on startup - previous process died before completion')
+          WHERE finished_at IS NULL
+            AND started_at < strftime('%s','now') - 1800`,
+    args: [],
+  }).catch((e) => console.error("[db] orphan reaper failed:", e));
+
+  if (process.env.ENCRYPTION_KEY) {
+    await rewrapV1Secrets().catch((e) => console.error("[db] v1→v2 rewrap failed:", (e as Error).message));
+  }
 }
 
 async function rewrapV1Secrets(): Promise<void> {
