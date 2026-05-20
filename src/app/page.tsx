@@ -22,13 +22,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
   const user = await requireUser();
   const settings = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, user.id)).get();
   const hasGithub = !!(settings?.githubToken || settings?.githubWriteToken);
-  const hasEmail = !!settings?.emailToAddress;
+  const hasLlm = !!(settings?.llmPrimaryApiKey || settings?.deepseekApiKey || settings?.anthropicApiKey || settings?.llmSensitiveApiKey);
   const everRan = await db
     .select({ id: schema.digestRuns.id })
     .from(schema.digestRuns)
     .where(eq(schema.digestRuns.userId, user.id))
     .get();
-  if (!everRan && (!hasGithub || !hasEmail)) {
+  if (!everRan && (!hasGithub || !hasLlm)) {
     redirect("/welcome");
   }
 
