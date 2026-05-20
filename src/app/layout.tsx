@@ -1,5 +1,6 @@
 import "./globals.css";
 import type { ReactNode } from "react";
+import { headers } from "next/headers";
 import { db, schema } from "@/db/client";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth/current-user";
@@ -7,7 +8,7 @@ import { KeyboardShortcuts } from "@/components/KeyboardShortcuts";
 import { IconSprite, Icon } from "@/components/Icons";
 import { NavLink } from "@/components/NavLink";
 import { UserMenu } from "@/components/UserMenu";
-import { isDemoUser } from "@/lib/auth/demo-mode";
+import { getDemoUser, isDemoUser } from "@/lib/auth/demo-mode";
 
 export const metadata = { title: "Replen" };
 export const viewport = { width: "device-width", initialScale: 1 };
@@ -61,7 +62,11 @@ function Wordmark() {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const user = await getCurrentUser().catch(() => null);
+  const hdrs = await headers();
+  const onDemo = hdrs.get("x-replen-on-demo") === "1";
+  const user = onDemo
+    ? await getDemoUser().catch(() => null)
+    : await getCurrentUser().catch(() => null);
   const isActive = user?.status === "active";
 
   let starredCount = 0;
@@ -89,9 +94,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     integratedCount = Number(intRow?.c ?? 0);
   }
 
-  const demoMode = !!user && isDemoUser(user);
+  const demoMode = onDemo;
   const navPrefix = demoMode ? "/demo" : "";
   const homeHref = demoMode ? "/demo" : "/";
+  void isDemoUser;
 
   return (
     <html lang="en">
@@ -102,9 +108,14 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <span>
               <strong>Demo</strong> &middot; You&rsquo;re browsing a seeded read-only snapshot. Star / hide / refresh are visual-only.
             </span>
-            <a href="/" className="demo-banner-cta">
-              &larr; Back to main site
-            </a>
+            <span className="demo-banner-ctas">
+              <a href="/" className="demo-banner-cta">
+                &larr; Back to main site
+              </a>
+              <a href="/login" className="demo-banner-cta">
+                Sign up to use on your repos &rarr;
+              </a>
+            </span>
           </div>
         )}
         {user && isActive && (

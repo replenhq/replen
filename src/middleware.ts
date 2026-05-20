@@ -71,6 +71,12 @@ export async function middleware(request: NextRequest) {
   const nonce = generateNonce();
   const forwardedHeaders = new Headers(request.headers);
   forwardedHeaders.set("x-nonce", nonce);
+  forwardedHeaders.delete("x-replen-on-demo");
+
+  const isDemoPath = request.nextUrl.pathname === "/demo" || request.nextUrl.pathname.startsWith("/demo/");
+  if (isDemoPath) {
+    forwardedHeaders.set("x-replen-on-demo", "1");
+  }
 
   if (request.nextUrl.pathname.startsWith("/api/sync")) {
     return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
@@ -95,6 +101,8 @@ export async function middleware(request: NextRequest) {
     handleValidToken: async (_tokens, headers) => {
       const merged = new Headers(headers);
       merged.set("x-nonce", nonce);
+      merged.delete("x-replen-on-demo");
+      if (isDemoPath) merged.set("x-replen-on-demo", "1");
       return applySecurityHeaders(NextResponse.next({ request: { headers: merged } }), nonce);
     },
     handleInvalidToken: async () => {

@@ -24,9 +24,7 @@ const DEFAULT_RELEVANCES = ["high", "medium", "general-awareness"];
 export default async function Home({ searchParams }: { searchParams: Promise<{ rel?: string; days?: string; project?: string; discovery?: string; approach?: string }> }) {
   const user = await getDemoUser();
 
-  const userRow = await db.select().from(schema.users).where(eq(schema.users.id, user.id)).get();
-  const lastViewedAt = userRow?.lastViewedAt ?? null;
-  await db.update(schema.users).set({ lastViewedAt: new Date() }).where(eq(schema.users.id, user.id));
+  const lastViewedAt: Date | null = null;
 
   const sp = await searchParams;
   const relFilter = (sp.rel?.split(",").filter(Boolean) ?? DEFAULT_RELEVANCES) as string[];
