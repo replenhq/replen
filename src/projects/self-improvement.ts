@@ -137,34 +137,4 @@ Close this PR to dismiss — Replen won't auto-open another for this project whi
   return { ok: true, prUrl: result.prUrl, status: "opened" };
 }
 
-export async function hasOpenDocsPr(
-  userId: number,
-  projectId: number,
-): Promise<{ exists: boolean; prUrl?: string }> {
-  const project = await db
-    .select()
-    .from(schema.projectProfiles)
-    .where(and(eq(schema.projectProfiles.id, projectId), eq(schema.projectProfiles.userId, userId)))
-    .get();
-  if (!project?.githubFullName) return { exists: false };
-
-  return { exists: false };
-}
-
-export async function findSparseProjectsForUser(userId: number): Promise<
-  Array<{ id: number; slug: string; reasons: string[] }>
-> {
-  const projects = await db
-    .select()
-    .from(schema.projectProfiles)
-    .where(and(eq(schema.projectProfiles.userId, userId), eq(schema.projectProfiles.active, true)));
-  const out: Array<{ id: number; slug: string; reasons: string[] }> = [];
-  for (const p of projects) {
-    if (!p.githubFullName) continue;
-    const a = assessDocSparsity(p);
-    if (a.sparse) out.push({ id: p.id, slug: p.slug, reasons: a.reasons });
-  }
-  return out;
-}
-
 export { fetchPrState };

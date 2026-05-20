@@ -9,7 +9,6 @@ export async function GET() {
       user: {
         email: user.email,
         displayName: user.displayName,
-        role: user.role,
         status: user.status,
       },
     });

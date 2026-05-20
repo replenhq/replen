@@ -1,7 +1,7 @@
 import { db, schema } from "@/db/client";
 import { eq } from "drizzle-orm";
 import { notFound } from "next/navigation";
-import type { CurrentUser } from "./current-user";
+import { requireUser, type CurrentUser } from "./current-user";
 
 export const DEMO_USER_EMAIL = (process.env.DEMO_USER_EMAIL ?? "demo@replen.dev").toLowerCase();
 
@@ -25,8 +25,6 @@ export async function getDemoUser(): Promise<CurrentUser> {
     status: row.status as "active" | "pending" | "suspended",
   };
 }
-
-import { requireUser } from "./current-user";
 
 export async function requireWritableUser() {
   const user = await requireUser();

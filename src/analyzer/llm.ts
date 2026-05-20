@@ -60,10 +60,6 @@ export function reasoningModelHigh(): string {
   );
 }
 
-export const TRIAGE_MODEL = process.env.TRIAGE_MODEL ?? process.env.LLM_PRIMARY_MODEL ?? "deepseek-v4-flash";
-export const REASONING_MODEL = process.env.REASONING_MODEL ?? process.env.LLM_PRIMARY_MODEL ?? "deepseek-v4-flash";
-export const REASONING_MODEL_HIGH = process.env.REASONING_MODEL_HIGH ?? process.env.LLM_SENSITIVE_MODEL ?? "claude-opus-4-7";
-
 export type Provider = "deepseek" | "anthropic";
 
 function scrubLlmErrorBody(text: string): string {

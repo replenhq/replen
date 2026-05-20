@@ -6,7 +6,10 @@ const BLOCKED_HOSTS = new Set([
   "localhost",
   "ip6-localhost",
   "ip6-loopback",
+  "metadata",
   "metadata.google.internal",
+  "instance-data",
+  "instance-data.ec2.internal",
 ]);
 
 export type UrlGuardResult =

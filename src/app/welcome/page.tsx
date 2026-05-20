@@ -228,7 +228,11 @@ function isSafeReturnTo(raw: string): boolean {
   if (raw.length > 512) return false;
   if (!raw.startsWith("/")) return false;
   if (raw.startsWith("//")) return false;
-  if (!/^\/[A-Za-z0-9/\-._~%?=&#+:,()@!$;*'[\]]*$/.test(raw)) return false;
+  const split = raw.search(/[?#]/);
+  const path = split === -1 ? raw : raw.slice(0, split);
+  const rest = split === -1 ? "" : raw.slice(split);
+  if (!/^\/[A-Za-z0-9/\-._~%+,()!$;*'[\]]*$/.test(path)) return false;
+  if (rest && !/^[?#][A-Za-z0-9/\-._~%?=&#+:,()@!$;*'[\]]*$/.test(rest)) return false;
   return true;
 }
 

@@ -5,7 +5,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { walkRepo, type WalkOpts } from "./walker";
 import { chunkFile, detectLanguage } from "./chunker";
 import { tokenize } from "./tokens";
-import { buildTermIndex, loadTermIndex, scoreBM25, type TermIndex } from "./bm25";
+import { loadTermIndex, scoreBM25, type TermIndex } from "./bm25";
 
 export const INDEX_VERSION = "v1.0";
 
