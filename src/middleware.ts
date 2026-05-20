@@ -84,6 +84,9 @@ export async function middleware(request: NextRequest) {
   if (request.nextUrl.pathname === "/api/whoami") {
     return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
   }
+  if (request.nextUrl.pathname === "/api/healthz") {
+    return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
+  }
   if (request.nextUrl.pathname.startsWith("/api/ingest")) {
     return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
   }
