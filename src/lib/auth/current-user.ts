@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { getTokens } from "next-firebase-auth-edge/lib/next/tokens";
 import { authConfig } from "./config";
 import { db, schema } from "@/db/client";
-import { eq, isNull } from "drizzle-orm";
+import { eq, gte, isNull } from "drizzle-orm";
 
 export type CurrentUser = {
   id: number;
@@ -51,8 +51,24 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
         .where(eq(schema.users.role, "admin"))
         .get();
       if (existingAdmin) {
-        console.warn(`[auth] BOOTSTRAP_ADMIN_EMAIL matched ${email} but an admin already exists; creating as pending instead`);
+        console.warn(`[auth] BOOTSTRAP_ADMIN_EMAIL matched ${email} but an admin already exists; creating as normal active user`);
         matchesBootstrap = false;
+      }
+    }
+    if (!matchesBootstrap) {
+      if (!emailVerified) {
+        console.warn(`[auth] refusing self-serve signup for ${email}: email not yet verified`);
+        return null;
+      }
+      const cap = parseInt(process.env.REPLEN_DAILY_SIGNUP_CAP ?? "50", 10);
+      const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const recent = await db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(gte(schema.users.createdAt, oneDayAgo));
+      if (recent.length >= cap) {
+        console.warn(`[auth] daily signup cap (${cap}) hit; refusing ${email}`);
+        return null;
       }
     }
     await db
@@ -62,7 +78,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
         email,
         displayName,
         role: matchesBootstrap ? "admin" : "user",
-        status: matchesBootstrap ? "active" : "pending",
+        status: "active",
         canUseSharedLlm: matchesBootstrap,
         createdAt: new Date(),
         lastLoginAt: new Date(),
@@ -82,7 +98,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       await db.update(schema.matches).set({ userId: row.id }).where(isNull(schema.matches.userId));
       await db.update(schema.digestRuns).set({ userId: row.id }).where(isNull(schema.digestRuns.userId));
     } else {
-      console.log(`[auth] new pending account created for ${email} (awaiting admin approval)`);
+      console.log(`[auth] new active account created for ${email} (self-serve signup)`);
     }
   } else {
     await db.update(schema.users).set({ lastLoginAt: new Date() }).where(eq(schema.users.id, row.id));

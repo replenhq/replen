@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { isSignInWithEmailLink, signInWithEmailLink, getIdToken } from "firebase/auth";
 import { auth } from "@/lib/firebase/client";
 
@@ -9,12 +9,18 @@ const EMAIL_STORAGE_KEY = "replen:emailForSignIn";
 
 export default function CallbackPage() {
   const router = useRouter();
-  const [state, setState] = useState<"confirm" | "working" | "need-email" | "error">("confirm");
+  const searchParams = useSearchParams();
+  const [state, setState] = useState<"confirm" | "working" | "need-email" | "error" | "oauth-exchange">("confirm");
   const [err, setErr] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [validLink, setValidLink] = useState(false);
 
   useEffect(() => {
+    if (searchParams.get("from") === "oauth") {
+      setState("oauth-exchange");
+      void exchangeOAuth(router, setErr, setState);
+      return;
+    }
     if (!isSignInWithEmailLink(auth, window.location.href)) {
       setErr("This link isn't a valid sign-in link. It may have already been used, or it expired. Request a new one from the sign-in page.");
       setState("error");
@@ -28,7 +34,7 @@ export default function CallbackPage() {
     } else {
       setState("need-email");
     }
-  }, []);
+  }, [searchParams, router]);
 
   async function finish(emailToUse: string) {
     setState("working");
@@ -110,11 +116,58 @@ export default function CallbackPage() {
     );
   }
 
+  if (state === "oauth-exchange") {
+    return (
+      <div style={{ maxWidth: 420, margin: "80px auto", textAlign: "center" }}>
+        <p style={{ color: "#666" }}>Finishing sign-in…</p>
+      </div>
+    );
+  }
+
   return (
     <div style={{ maxWidth: 420, margin: "80px auto", textAlign: "center" }}>
       <p style={{ color: "#666" }}>Signing you in…</p>
     </div>
   );
+}
+
+async function exchangeOAuth(
+  router: ReturnType<typeof useRouter>,
+  setErr: (s: string | null) => void,
+  setState: (s: "confirm" | "working" | "need-email" | "error" | "oauth-exchange") => void,
+) {
+  try {
+    const waited = await new Promise<typeof auth.currentUser>((resolve) => {
+      if (auth.currentUser) { resolve(auth.currentUser); return; }
+      const off = auth.onAuthStateChanged((user) => {
+        off();
+        resolve(user);
+      });
+    });
+    const u = waited;
+    if (!u) {
+      setErr("Sign-in didn't complete. Try again from the sign-in page.");
+      setState("error");
+      return;
+    }
+    const idToken = await getIdToken(u);
+    const res = await fetch("/api/login", { headers: { authorization: `Bearer ${idToken}` } });
+    if (!res.ok) {
+      let msg = `Server returned ${res.status}.`;
+      try {
+        const body = await res.json();
+        if (body?.error) msg = body.error;
+      } catch { }
+      try { await auth.signOut(); } catch { }
+      setErr(msg);
+      setState("error");
+      return;
+    }
+    router.push("/");
+  } catch (e) {
+    setErr(e instanceof Error ? e.message : "Sign-in failed.");
+    setState("error");
+  }
 }
 
 function prettyErr(e: unknown): string {
