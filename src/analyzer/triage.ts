@@ -103,6 +103,23 @@ function quickRejectByName(meta: { owner: string; name: string; description: str
     return { reason: "Free-wrapper around paid product — not an integrate-able component", category: "other" };
   }
 
+  const FRAMEWORK_DESC_PATTERNS = [
+    /unified (?:interface|api|sdk) (?:to|for) (?:\d+\+?\s+)?(?:tool|service|integration|agent)/,
+    /platform for (?:ai |building )?agents?/,
+    /cowork platform/,
+    /agent (?:hub|platform|orchestrator|coordination)/,
+    /sdk for (?:building |connecting )?(?:ai )?agents?/,
+    /framework for building (?:ai |autonomous )?agents?/,
+    /\d{2,}\+?\s+(?:tool|integration|toolkit)s?/,
+    /one-stop (?:shop|platform) for/,
+    /all-in-one (?:platform|framework|sdk)/,
+  ];
+  for (const re of FRAMEWORK_DESC_PATTERNS) {
+    if (re.test(desc)) {
+      return { reason: `Framework / platform repo — surfacing this is the AWS effect, not under-the-radar`, category: "framework" };
+    }
+  }
+
   void fullName;
 
   return null;

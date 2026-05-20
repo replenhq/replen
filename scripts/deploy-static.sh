@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REMOTE="${DEPLOY_HOST:-prod-server}"
+REMOTE="${DEPLOY_HOST:-replen-host}"
 MARKETING_SRC="${MARKETING_SRC:-$HOME/github/replen.dev}"
 DOCS_SRC="${DOCS_SRC:-$HOME/github/replen-docs}"
 MARKETING_DEST="${MARKETING_DEST:-/var/www/replen.dev}"
