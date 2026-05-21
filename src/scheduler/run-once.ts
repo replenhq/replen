@@ -22,6 +22,8 @@ import { runSynthesis } from "../projects/run-synthesis";
 import { totalCostUsd } from "../lib/pricing";
 import { recordEvent } from "./events";
 import { readUserSecret } from "../lib/user-secrets";
+import { detectPruneConflicts, type PruneVerdict } from "../analyzer/eligibility";
+import { inArray } from "drizzle-orm";
 
 function friendlyRegenReason(reason: string): string {
   switch (reason) {
@@ -156,6 +158,15 @@ async function executePipeline(
     } catch (e) {
       if (e instanceof LlmQuotaError) throw e;
       console.warn(`[pipeline] user=${userId} prune suggestions failed:`, e);
+    }
+    try {
+      const dropped = await reconcilePruneContradictions(runId, userId);
+      if (dropped > 0) {
+        matchesCreated -= dropped;
+        void recordEvent(runId, userId, "skip", `Cross-match consistency: hid ${dropped} contradicting prune match${dropped === 1 ? "" : "es"}`);
+      }
+    } catch (e) {
+      console.warn(`[pipeline] user=${userId} cross-match consistency failed:`, e);
     }
     try {
       await runSynthesis(runId, userId);
@@ -481,6 +492,49 @@ async function refreshStaleActivity(runId: number, userId: number, cfg: UserConf
   if (regenerated > 0) {
     void recordEvent(runId, userId, "scan", `Activity refreshed for ${regenerated} project(s)`);
   }
+}
+
+async function reconcilePruneContradictions(runId: number, userId: number): Promise<number> {
+  const prunes = await db
+    .select({
+      id: schema.matches.id,
+      action: schema.matches.prunedDepAction,
+      depName: schema.matches.prunedDepName,
+      replacement: schema.matches.prunedDepReplacement,
+      score: schema.matches.relevanceScore,
+    })
+    .from(schema.matches)
+    .where(and(
+      eq(schema.matches.userId, userId),
+      eq(schema.matches.runId, runId),
+      eq(schema.matches.discoveryMode, "prune"),
+    ));
+
+  const verdicts: PruneVerdict[] = prunes
+    .filter((p) => p.action === "drop" || p.action === "replace")
+    .map((p) => ({
+      matchId: p.id,
+      action: p.action as "drop" | "replace",
+      prunedDepName: p.depName ?? "",
+      replacementName: p.replacement ?? null,
+      relevanceScore: p.score ?? 0,
+    }));
+
+  const conflicts = detectPruneConflicts(verdicts);
+  if (conflicts.length === 0) return 0;
+
+  const loserIds = conflicts.map((c) => c.loserMatchId);
+  await db
+    .update(schema.matches)
+    .set({ userStatus: "hidden" })
+    .where(and(
+      eq(schema.matches.userId, userId),
+      inArray(schema.matches.id, loserIds),
+    ));
+  for (const c of conflicts) {
+    console.log(`[reconcile] match #${c.loserMatchId} hidden: ${c.reason}`);
+  }
+  return conflicts.length;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

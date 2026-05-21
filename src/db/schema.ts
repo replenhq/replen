@@ -236,6 +236,7 @@ export const matches = sqliteTable(
     prunedDepEcosystem: text("pruned_dep_ecosystem"),
     prunedDepAction: text("pruned_dep_action"),
     prunedDepVersion: text("pruned_dep_version"),
+    prunedDepReplacement: text("pruned_dep_replacement"),
   },
   (t) => ({
     idxRepoProject: index("idx_match_repo_project").on(t.repoId, t.projectId),

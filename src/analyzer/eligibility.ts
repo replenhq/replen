@@ -1,0 +1,138 @@
+import type { RepoShape } from "../fetchers/repo-shape";
+
+export type EligibilityInput = {
+  primaryLanguage: string | null;
+  repoShape: RepoShape | null;
+  postedAt: Date | null;
+  score: number | null;
+  source: string;
+};
+
+export type EligibilityContext = {
+  detectedLanguages: string | null;
+};
+
+export type EligibilityVerdict =
+  | { eligible: true; forceApproach?: never; reason?: never }
+  | { eligible: false; reason: string; forceApproach?: never }
+  | { eligible: true; forceApproach: "cleanroom-rebuild"; reason: string };
+
+const FRESHNESS_FLOOR_DAYS = 30;
+const FRESHNESS_FLOOR_STARS = 50;
+
+const LANGUAGE_FAMILY: Record<string, string> = {
+  typescript: "ts-js",
+  javascript: "ts-js",
+  jsx: "ts-js",
+  tsx: "ts-js",
+  c: "c",
+  "c++": "c",
+};
+
+function familyOf(lang: string | null | undefined): string {
+  if (!lang) return "";
+  const k = lang.trim().toLowerCase();
+  return LANGUAGE_FAMILY[k] ?? k;
+}
+
+export function checkEligibility(
+  c: EligibilityInput,
+  ctx: EligibilityContext,
+): EligibilityVerdict {
+  const shape = c.repoShape ?? "unknown";
+
+  if (shape === "aggregator") {
+    return { eligible: false, reason: "aggregator (platform / awesome-list / SDK suite)" };
+  }
+
+  if (shape === "tutorial") {
+    return { eligible: false, reason: "tutorial / learning material" };
+  }
+  if (shape === "template") {
+    return { eligible: false, reason: "starter template / boilerplate" };
+  }
+
+  if (c.postedAt && (c.score ?? 0) < FRESHNESS_FLOOR_STARS) {
+    const ageDays = (Date.now() - c.postedAt.getTime()) / (24 * 3600 * 1000);
+    if (ageDays < FRESHNESS_FLOOR_DAYS) {
+      return { eligible: false, reason: `too fresh (${Math.round(ageDays)}d old, <${FRESHNESS_FLOOR_STARS}★)` };
+    }
+  }
+
+  const detected = (ctx.detectedLanguages ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (c.primaryLanguage && detected.length > 0 && shape === "library") {
+    const candFamily = familyOf(c.primaryLanguage);
+    const projectFamilies = new Set(detected.map((l) => familyOf(l)));
+    if (candFamily && !projectFamilies.has(candFamily)) {
+      return {
+        eligible: true,
+        forceApproach: "cleanroom-rebuild",
+        reason: `language mismatch (${c.primaryLanguage} vs ${detected.slice(0, 3).join("/")}) → idea-only`,
+      };
+    }
+  }
+
+  return { eligible: true };
+}
+
+export function summariseDrops(drops: Array<{ reason: string }>): string[] {
+  const byReason = new Map<string, number>();
+  for (const d of drops) {
+    byReason.set(d.reason, (byReason.get(d.reason) ?? 0) + 1);
+  }
+  return [...byReason.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([reason, count]) => `${count}× ${reason}`);
+}
+
+export type PruneVerdict = {
+  matchId: number;
+  action: "drop" | "replace" | "keep";
+  prunedDepName: string;
+  replacementName: string | null;
+  relevanceScore: number;
+};
+
+export type CrossMatchConflict = {
+  loserMatchId: number;
+  reason: string;
+};
+
+export function detectPruneConflicts(prunes: PruneVerdict[]): CrossMatchConflict[] {
+  const conflicts: CrossMatchConflict[] = [];
+  const dropping = new Map<string, PruneVerdict>();
+  const replacingWith = new Map<string, PruneVerdict[]>();
+  for (const p of prunes) {
+    if (p.action === "drop") {
+      const key = p.prunedDepName.toLowerCase();
+      const existing = dropping.get(key);
+      if (!existing || p.relevanceScore > existing.relevanceScore) dropping.set(key, p);
+    } else if (p.action === "replace" && p.replacementName) {
+      const key = p.replacementName.toLowerCase();
+      const list = replacingWith.get(key) ?? [];
+      list.push(p);
+      replacingWith.set(key, list);
+    }
+  }
+  for (const [pkg, dropMatch] of dropping) {
+    const replacers = replacingWith.get(pkg);
+    if (!replacers || replacers.length === 0) continue;
+    for (const r of replacers) {
+      if (dropMatch.relevanceScore >= r.relevanceScore) {
+        conflicts.push({
+          loserMatchId: r.matchId,
+          reason: `contradicts match #${dropMatch.matchId} which flags ${pkg} as dead (drop)`,
+        });
+      } else {
+        conflicts.push({
+          loserMatchId: dropMatch.matchId,
+          reason: `contradicts match #${r.matchId} which suggests ${pkg} as a maintained replacement`,
+        });
+      }
+    }
+  }
+  return conflicts;
+}

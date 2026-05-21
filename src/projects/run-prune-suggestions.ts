@@ -193,6 +193,7 @@ export async function runPruneSuggestions(runId: number, userId: number, ghToken
         prunedDepEcosystem: dep.ecosystem,
         prunedDepAction: verdict.action,
         prunedDepVersion: dep.version,
+        prunedDepReplacement: verdict.action === "replace" ? (verdict.replacementName ?? null) : null,
       });
       totalMatches++;
       void recordEvent(
