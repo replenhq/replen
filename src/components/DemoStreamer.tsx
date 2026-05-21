@@ -41,9 +41,16 @@ type Ctx = {
   running: boolean;
   done: boolean;
   startedAt: number | null;
+  finishedAt: number | null;
   now: number;
+  revealedMatchCount: number;
+  expanded: boolean;
+  setExpanded: (v: boolean) => void;
   start: () => void;
 };
+
+const REVEALS_PER_MATCH_EVENT = 2;
+const REVEAL_ALL = 9999;
 
 const StreamerContext = createContext<Ctx | null>(null);
 
@@ -55,6 +62,9 @@ export function DemoStreamerProvider({ children }: { children: ReactNode }) {
   const [done, setDone] = useState(false);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [revealedMatchCount, setRevealedMatchCount] = useState(0);
+  const [finishedAt, setFinishedAt] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -74,21 +84,31 @@ export function DemoStreamerProvider({ children }: { children: ReactNode }) {
     setEvents([]);
     setCandidates(0);
     setMatches(0);
+    setRevealedMatchCount(0);
     let nextId = 1;
     SCRIPT.forEach((step) => {
       const t = setTimeout(() => {
         setEvents((prev) => [...prev, { id: nextId++, kind: step.kind, message: step.message }]);
         if (step.candDelta) setCandidates((c) => c + step.candDelta!);
-        if (step.matchDelta) setMatches((m) => m + step.matchDelta!);
+        if (step.matchDelta) {
+          setMatches((m) => m + step.matchDelta!);
+          setRevealedMatchCount((r) => r + REVEALS_PER_MATCH_EVENT);
+        }
       }, step.delayMs);
       timers.current.push(t);
     });
-    const final = setTimeout(() => { setRunning(false); setDone(true); }, TOTAL_MS);
+    const final = setTimeout(() => {
+      setRunning(false);
+      setDone(true);
+      setFinishedAt(Date.now());
+      setRevealedMatchCount(REVEAL_ALL);
+      setExpanded(false);
+    }, TOTAL_MS);
     timers.current.push(final);
   }
 
   return (
-    <StreamerContext.Provider value={{ events, candidates, matches, running, done, startedAt, now, start }}>
+    <StreamerContext.Provider value={{ events, candidates, matches, running, done, startedAt, finishedAt, now, revealedMatchCount, expanded, setExpanded, start }}>
       {children}
     </StreamerContext.Provider>
   );
@@ -116,10 +136,12 @@ export function DemoStreamerLog() {
   }, [ctx?.events.length]);
 
   if (!ctx) return null;
-  const { events, candidates, matches, running, done, startedAt, now } = ctx;
-  if (!running && !done) return null;
+  const { events, candidates, matches, running, done, startedAt, finishedAt, now, expanded, setExpanded } = ctx;
+  if (!running && !(done && expanded)) return null;
+  const endTs = running ? now : (finishedAt ?? now);
+  const elapsedMs = Math.max(0, (startedAt ? endTs - startedAt : 0));
 
-  const elapsed = Math.max(0, Math.floor(((startedAt ? now - startedAt : 0)) / 1000));
+  const elapsed = Math.floor(elapsedMs / 1000);
   const mm = Math.floor(elapsed / 60).toString().padStart(2, "0");
   const ss = (elapsed % 60).toString().padStart(2, "0");
 
@@ -135,6 +157,16 @@ export function DemoStreamerLog() {
         <span className="pipeline-log-counts">
           {candidates} candidates · {matches} matches · {mm}:{ss}
         </span>
+        {done && expanded && (
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            style={{ marginLeft: 8, fontSize: 12, padding: "2px 8px" }}
+            title="Collapse to minimized chip in the header"
+          >
+            Hide
+          </button>
+        )}
       </div>
       <div className="pipeline-log-body" ref={scrollRef}>
         {events.map((e) => (
@@ -158,4 +190,78 @@ function markerFor(kind: EventKind): string {
     case "scan":
     default:             return "›";
   }
+}
+
+export function DemoMatchListGate({ children }: { children: ReactNode }) {
+  const ctx = useContext(StreamerContext);
+  if (!ctx) return <>{children}</>;
+  if (!ctx.running && !ctx.done) return null;
+  return <>{children}</>;
+}
+
+export function DemoRevealAt({ children, index }: { children: ReactNode; index: number }) {
+  const ctx = useContext(StreamerContext);
+  if (!ctx) return <>{children}</>;
+  if (!ctx.running && !ctx.done) return null;
+  if (index >= ctx.revealedMatchCount) return null;
+  return <>{children}</>;
+}
+
+export function DemoStreamerMinimized() {
+  const ctx = useContext(StreamerContext);
+  if (!ctx) return null;
+  const { done, running, expanded, setExpanded, matches, candidates } = ctx;
+  if (!done) return null;
+  if (running) return null;
+  if (expanded) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => setExpanded(true)}
+      title={`View last run · ${matches} matches · ${candidates} candidates scanned`}
+      aria-label="View last run details"
+      style={{
+        background: "transparent",
+        border: "none",
+        padding: 0,
+        marginLeft: 6,
+        fontSize: 14,
+        lineHeight: 1,
+        color: "var(--amber, #ffc857)",
+        cursor: "pointer",
+        verticalAlign: "middle",
+      }}
+    >
+      ⓘ
+    </button>
+  );
+}
+
+export function DemoPreRunEmptyState() {
+  const ctx = useContext(StreamerContext);
+  if (!ctx) return null;
+  if (ctx.running || ctx.done) return null;
+  return (
+    <div
+      role="status"
+      style={{
+        margin: "32px 0",
+        padding: "28px 24px",
+        border: "1px dashed var(--line, #ccc4)",
+        borderRadius: 12,
+        background: "var(--surface-1, transparent)",
+        textAlign: "center",
+        color: "var(--dim, #888)",
+        fontSize: 15,
+        lineHeight: 1.55,
+      }}
+    >
+      <p style={{ margin: 0, color: "var(--fg)" }}>
+        <strong>Click <em>Refresh</em> above to run the pipeline.</strong>
+      </p>
+      <p style={{ margin: "6px 0 0", fontSize: 14 }}>
+        Watch matches appear as Replen scans the day's candidates, scores them against the demo projects, and writes up the best fits.
+      </p>
+    </div>
+  );
 }

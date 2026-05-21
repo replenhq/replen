@@ -5,7 +5,7 @@ import { createHandoff, runPipelineNow, setMatchFeedback, setMatchStatus, setPer
 import { requireUser } from "@/lib/auth/current-user";
 import { sourceKind, sourceRank } from "@/lib/source-rank";
 import { Icon } from "@/components/Icons";
-import { LivePipelineStatus } from "@/components/LivePipelineStatus";
+import { LivePipelineProvider, LivePipelineChip, LivePipelineLog } from "@/components/LivePipelineStatus";
 import { RefreshButton } from "@/components/RefreshButton";
 import { InsightsStrip } from "@/components/InsightsStrip";
 import { isDemoUser } from "@/lib/auth/demo-mode";
@@ -142,13 +142,37 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
     .get();
 
   const latestRun = await db
-    .select({ id: schema.digestRuns.id, pausedReason: schema.digestRuns.pausedReason, finishedAt: schema.digestRuns.finishedAt })
+    .select({
+      id: schema.digestRuns.id,
+      pausedReason: schema.digestRuns.pausedReason,
+      startedAt: schema.digestRuns.startedAt,
+      finishedAt: schema.digestRuns.finishedAt,
+      candidatesFound: schema.digestRuns.candidatesFound,
+      matchesCreated: schema.digestRuns.matchesCreated,
+    })
     .from(schema.digestRuns)
     .where(and(eq(schema.digestRuns.userId, user.id), isNotNull(schema.digestRuns.finishedAt)))
     .orderBy(desc(schema.digestRuns.id))
     .get();
   const quotaSlot = parseQuotaReason(latestRun?.pausedReason ?? null);
   const lastRunAt = latestRun?.finishedAt ?? null;
+
+  const auditRun = inFlightRun
+    ? { id: inFlightRun.id, startedAt: inFlightRun.startedAt, finishedAt: null as Date | null, candidatesFound: null as number | null, matchesCreated: null as number | null }
+    : latestRun;
+  const auditEvents = auditRun
+    ? (await db
+        .select({
+          id: schema.pipelineEvents.id,
+          kind: schema.pipelineEvents.kind,
+          message: schema.pipelineEvents.message,
+          createdAt: schema.pipelineEvents.createdAt,
+        })
+        .from(schema.pipelineEvents)
+        .where(eq(schema.pipelineEvents.runId, auditRun.id))
+        .orderBy(desc(schema.pipelineEvents.id))
+        .limit(80)).reverse()
+    : [];
 
   const insightsSince = new Date(Date.now() - days * 24 * 3600 * 1000);
   const insightRows = await db
@@ -272,23 +296,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
             {lastRunAt
               ? `Last run: ${formatTimestampToMinute(lastRunAt)}`
               : "No runs yet"}
+            {!demoMode && <LivePipelineChip />}
           </div>
         </div>
       </div>
       {demoMode && <DemoStreamerLog />}
-      {!demoMode && (
-        <LivePipelineStatus
-          key={inFlightRun?.id ?? "idle"}
-          initial={{
-            inFlight: !!inFlightRun,
-            runId: inFlightRun?.id,
-            startedAt: inFlightRun?.startedAt?.toISOString(),
-            candidates: 0,
-            matches: 0,
-            events: [],
-          }}
-        />
-      )}
+      {!demoMode && <LivePipelineLog />}
       {quotaSlot && !inFlightRun && (
         <div
           role="alert"
@@ -537,9 +550,30 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
     </>
   );
 
-  return demoMode
-    ? <DemoStreamerProvider>{feedBody}</DemoStreamerProvider>
-    : feedBody;
+  if (demoMode) {
+    return <DemoStreamerProvider>{feedBody}</DemoStreamerProvider>;
+  }
+  return (
+    <LivePipelineProvider
+      key={(inFlightRun?.id ?? latestRun?.id) ?? "idle"}
+      initial={{
+        inFlight: !!inFlightRun,
+        runId: auditRun?.id,
+        startedAt: auditRun?.startedAt?.toISOString(),
+        finishedAt: auditRun?.finishedAt?.toISOString(),
+        candidates: Number(auditRun?.candidatesFound ?? 0),
+        matches: Number(auditRun?.matchesCreated ?? 0),
+        events: auditEvents.map((e) => ({
+          id: e.id,
+          kind: e.kind as "fetch_start" | "fetch_done" | "scan" | "skip" | "triage_skip" | "reason" | "match" | "error",
+          message: e.message,
+          createdAt: e.createdAt.toISOString(),
+        })),
+      }}
+    >
+      {feedBody}
+    </LivePipelineProvider>
+  );
 }
 
 function integrationApproachLabel(a: string | null): string {

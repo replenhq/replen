@@ -1,16 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "./Icons";
 
 type EventKind = "fetch_start" | "fetch_done" | "scan" | "skip" | "triage_skip" | "reason" | "match" | "error";
 type Event = { id: number; kind: EventKind; message: string; createdAt: string };
 
-type Status = {
+export type Status = {
   inFlight: boolean;
   runId?: number;
   startedAt?: string;
+  finishedAt?: string;
   candidates?: number;
   matches?: number;
   phase?: "fetching" | "scoring" | "writing" | "done";
@@ -20,14 +21,24 @@ type Status = {
 const POLL_MS = 2500;
 const MAX_EVENTS = 200;
 
-export function LivePipelineStatus({ initial }: { initial: Status }) {
+type Ctx = {
+  status: Status;
+  events: Event[];
+  expanded: boolean;
+  setExpanded: (v: boolean) => void;
+  hasCompletedRun: boolean;
+};
+
+const PipelineContext = createContext<Ctx | null>(null);
+
+export function LivePipelineProvider({ children, initial }: { children: ReactNode; initial: Status }) {
   const router = useRouter();
   const [status, setStatus] = useState<Status>(initial);
   const [events, setEvents] = useState<Event[]>(initial.events ?? []);
+  const [expanded, setExpanded] = useState(false);
   const lastEventId = useRef<number>(initial.events?.at(-1)?.id ?? 0);
   const lastMatches = useRef<number>(initial.matches ?? 0);
   const wasInFlight = useRef<boolean>(initial.inFlight);
-  const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!status.inFlight) {
@@ -62,23 +73,68 @@ export function LivePipelineStatus({ initial }: { initial: Status }) {
     };
     void tick();
     const id = setInterval(tick, POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
+    return () => { cancelled = true; clearInterval(id); };
   }, [status.inFlight, router]);
+
+  const hasCompletedRun = !status.inFlight && events.length > 0 && !!status.startedAt;
+
+  return (
+    <PipelineContext.Provider value={{ status, events, expanded, setExpanded, hasCompletedRun }}>
+      {children}
+    </PipelineContext.Provider>
+  );
+}
+
+export function LivePipelineChip() {
+  const ctx = useContext(PipelineContext);
+  if (!ctx) return null;
+  const { hasCompletedRun, expanded, setExpanded, status } = ctx;
+  if (!hasCompletedRun || expanded) return null;
+  const matches = status.matches ?? 0;
+  const candidates = status.candidates ?? 0;
+  return (
+    <button
+      type="button"
+      onClick={() => setExpanded(true)}
+      title={`View last run · ${matches} matches · ${candidates} candidates`}
+      aria-label="View last run details"
+      style={{
+        background: "transparent",
+        border: "none",
+        padding: 0,
+        marginLeft: 6,
+        fontSize: 14,
+        lineHeight: 1,
+        color: "var(--amber, #ffc857)",
+        cursor: "pointer",
+        verticalAlign: "middle",
+      }}
+    >
+      ⓘ
+    </button>
+  );
+}
+
+export function LivePipelineLog() {
+  const ctx = useContext(PipelineContext);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [events.length]);
+  }, [ctx?.events.length]);
 
-  if (!status.inFlight) return null;
+  if (!ctx) return null;
+  const { status, events, expanded, setExpanded } = ctx;
+  const inFlight = status.inFlight;
+  if (!inFlight && !expanded) return null;
 
-  const elapsed = status.startedAt
-    ? Math.max(0, Math.floor((Date.now() - new Date(status.startedAt).getTime()) / 1000))
-    : 0;
+  const endTs = inFlight
+    ? Date.now()
+    : (status.finishedAt ? new Date(status.finishedAt).getTime() : Date.now());
+  const startTs = status.startedAt ? new Date(status.startedAt).getTime() : endTs;
+  const elapsed = Math.max(0, Math.floor((endTs - startTs) / 1000));
   const mm = Math.floor(elapsed / 60).toString().padStart(2, "0");
   const ss = (elapsed % 60).toString().padStart(2, "0");
 
@@ -88,10 +144,22 @@ export function LivePipelineStatus({ initial }: { initial: Status }) {
         <span className="pipeline-spinner" aria-hidden="true">
           <Icon name="refresh" size={14} />
         </span>
-        <span className="pipeline-log-title">Pipeline running</span>
+        <span className="pipeline-log-title">
+          {inFlight ? "Pipeline running" : "Pipeline complete"}
+        </span>
         <span className="pipeline-log-counts">
           {status.candidates ?? 0} candidates · {status.matches ?? 0} matches · {mm}:{ss}
         </span>
+        {!inFlight && expanded && (
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            style={{ marginLeft: 8, fontSize: 12, padding: "2px 8px" }}
+            title="Collapse to ⓘ icon next to the timestamp"
+          >
+            Hide
+          </button>
+        )}
       </div>
       <div className="pipeline-log-body" ref={scrollRef}>
         {events.length === 0 ? (
@@ -106,6 +174,14 @@ export function LivePipelineStatus({ initial }: { initial: Status }) {
         )}
       </div>
     </div>
+  );
+}
+
+export function LivePipelineStatus({ initial }: { initial: Status }) {
+  return (
+    <LivePipelineProvider initial={initial}>
+      <LivePipelineLog />
+    </LivePipelineProvider>
   );
 }
 
