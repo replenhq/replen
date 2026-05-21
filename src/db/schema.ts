@@ -110,6 +110,9 @@ export const candidates = sqliteTable(
     postedAt: integer("posted_at", { mode: "timestamp" }),
     fetchedAt: integer("fetched_at", { mode: "timestamp" }).notNull(),
     rawJson: text("raw_json"),
+    primaryLanguage: text("primary_language"),
+    topics: text("topics"),
+    repoShape: text("repo_shape"),
   },
   (t) => ({
     uniqSourceItem: uniqueIndex("uniq_source_item_user").on(t.userId, t.source, t.sourceItemId),

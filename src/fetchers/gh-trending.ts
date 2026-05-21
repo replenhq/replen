@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import type { Fetcher, FetchedCandidate, FetcherContext } from "./types";
 import { shouldSkip } from "./big-co";
+import { inferRepoShape } from "./repo-shape";
 
 const LANG_SLUG_OVERRIDES: Record<string, string> = {
   "C++": "c++",
@@ -118,6 +119,9 @@ export const ghTrendingFetcher: Fetcher = {
             windows: [...entry.windows].sort(),
             membershipScore: score,
           },
+          primaryLanguage: lang || null,
+          topics: null,
+          repoShape: inferRepoShape({ name: entry.name, description: entry.desc }),
         });
       }
       console.log(

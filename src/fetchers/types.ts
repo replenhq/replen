@@ -8,6 +8,9 @@ export type FetchedCandidate = {
   score: number | null;
   postedAt: Date | null;
   raw: unknown;
+  primaryLanguage?: string | null;
+  topics?: string[] | null;
+  repoShape?: import("./repo-shape").RepoShape | null;
 };
 
 export type FetcherContext = {

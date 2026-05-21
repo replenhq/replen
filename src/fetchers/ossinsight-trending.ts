@@ -1,5 +1,6 @@
 import type { Fetcher, FetchedCandidate, FetcherContext } from "./types";
 import { shouldSkip } from "./big-co";
+import { inferRepoShape } from "./repo-shape";
 
 const API_BASE = "https://api.ossinsight.io/v1/trends/repos/";
 
@@ -127,6 +128,9 @@ export const ossinsightTrendingFetcher: Fetcher = {
             periods: [...entry.periods].sort(),
             membershipScore: score,
           },
+          primaryLanguage: entry.primaryLang || lang || null,
+          topics: null,
+          repoShape: inferRepoShape({ name: entry.name, description: entry.desc }),
         });
       }
       console.log(

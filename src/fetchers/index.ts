@@ -63,6 +63,9 @@ async function runFetchersInner(userId: number, cfg: UserConfig): Promise<{ inse
     postedAt: it.postedAt,
     fetchedAt: now,
     rawJson: JSON.stringify(it.raw),
+    primaryLanguage: it.primaryLanguage ?? null,
+    topics: it.topics ? JSON.stringify(it.topics) : null,
+    repoShape: it.repoShape ?? null,
   }));
   let inserted = 0;
   try {
