@@ -81,7 +81,7 @@ export async function scoreTargetedCandidate(
   safety: SafetyReport,
   project: LocalProject,
   attribution: TargetedAttribution,
-  opts: { sourceExcerpts?: FormattedExcerpt[] } = {},
+  opts: { sourceExcerpts?: FormattedExcerpt[]; forceApproach?: "cleanroom-rebuild" } = {},
 ): Promise<TargetedAssessment | null> {
   const override = project.llmProvider ?? "auto";
   let provider: "deepseek" | "anthropic";
@@ -134,6 +134,16 @@ ${sanitizeUntrusted(safety.readmeMd.slice(0, 15000), "REPO_README")}`;
   userParts.push(outcomeBlock, repoBlock);
   if (sourceBlock) userParts.push(sourceBlock);
 
+  if (opts.forceApproach === "cleanroom-rebuild") {
+    userParts.push(
+      `## ELIGIBILITY CONSTRAINT (non-negotiable)\n` +
+      `This candidate has been flagged as language-mismatched against the project's stack by the upstream eligibility filter. ` +
+      `Its code cannot be cherry-picked, vendored, or used as a depend-on-it library — the runtime/build is incompatible. ` +
+      `Your integrationApproach field MUST be "cleanroom-rebuild". Reasoning, scoring, and writeup all proceed as normal, ` +
+      `but the integration framing is "study the idea and rebuild it in our stack," not "import and use."`
+    );
+  }
+
   const res = await chatCompletion(
     {
       provider,
@@ -178,7 +188,11 @@ ${sanitizeUntrusted(safety.readmeMd.slice(0, 15000), "REPO_README")}`;
       return null;
     }
 
-    const approach = (o.integrationApproach as ProjectAssessment["integrationApproach"]) ?? "n/a";
+    let approach = (o.integrationApproach as ProjectAssessment["integrationApproach"]) ?? "n/a";
+    if (opts.forceApproach === "cleanroom-rebuild" && approach !== "cleanroom-rebuild") {
+      console.log(`[score-targeted:force-approach] ${safety.meta.owner}/${safety.meta.name} → ${project.slug}: ${approach} → cleanroom-rebuild (eligibility-forced)`);
+      approach = "cleanroom-rebuild";
+    }
     const flags = computeRepoFlags(safety, writeup);
     const capped = applyScoreCap({
       rawScore: Number(o.relevanceScore ?? 0),

@@ -320,13 +320,15 @@ async function runAnalysisInner(runId: number, userId: number) {
             matchedTerm: attr.matchedTerm,
           };
           const verifyWithSource = process.env.STAGE4_VERIFY_WITH_SOURCE === "1";
+          const forceApproach = forceApproachByKey.get(t.key);
           let ta;
           try {
             ta = verifyWithSource
               ? await scoreWithSourceVerification(safety, project, attribution, {
                   token: readRunOrEnv("githubToken", "GITHUB_TOKEN") ?? null,
+                  forceApproach,
                 })
-              : await scoreTargetedCandidate(safety, project, attribution);
+              : await scoreTargetedCandidate(safety, project, attribution, { forceApproach });
           } catch (e) {
             if (e instanceof LlmQuotaError) throw e;
             console.warn(`[score-targeted] ${label} → ${project.slug} failed`, e);
