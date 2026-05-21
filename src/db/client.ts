@@ -31,6 +31,7 @@ const IS_BUILD = process.env.NEXT_PHASE === "phase-production-build";
 if (!IS_BUILD) {
   await client.execute("PRAGMA busy_timeout = 8000");
   await client.execute("PRAGMA journal_mode = WAL");
+  await client.execute("PRAGMA foreign_keys = ON");
 
   await client.execute({
     sql: `UPDATE digest_runs

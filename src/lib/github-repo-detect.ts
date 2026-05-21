@@ -1,10 +1,10 @@
 import { db, schema } from "../db/client";
 import { and, eq } from "drizzle-orm";
 
-export async function autoDetectAndStoreRepos(userId: number, token: string): Promise<{ filled: number; total: number; languages: string[] }> {
-  if (!token) return { filled: 0, total: 0, languages: [] };
+export async function autoDetectAndStoreRepos(userId: number, token: string): Promise<{ filled: number; created: number; total: number; languages: string[] }> {
+  if (!token) return { filled: 0, created: 0, total: 0, languages: [] };
 
-  type Repo = { full_name: string; name: string; language: string | null; fork: boolean; archived: boolean; size: number };
+  type Repo = { full_name: string; name: string; description: string | null; language: string | null; fork: boolean; archived: boolean; size: number };
   const repos: Repo[] = [];
   for (let page = 1; page <= 10; page++) {
     const res = await fetch(`https://api.github.com/user/repos?per_page=100&page=${page}&sort=updated`, {
@@ -23,12 +23,17 @@ export async function autoDetectAndStoreRepos(userId: number, token: string): Pr
     if (batch.length < 100) break;
   }
 
-  const projects = await db
+  const existing = await db
     .select()
     .from(schema.projectProfiles)
     .where(eq(schema.projectProfiles.userId, userId));
+  const existingBySlug = new Map(existing.map((p) => [p.slug.toLowerCase(), p]));
+  const existingByFullName = new Map(
+    existing.filter((p) => p.githubFullName).map((p) => [p.githubFullName!.toLowerCase(), p]),
+  );
+
   let filled = 0;
-  for (const p of projects) {
+  for (const p of existing) {
     if (p.githubFullName) continue;
     const matches = repos.filter((r) => r.name.toLowerCase() === p.slug.toLowerCase());
     if (matches.length !== 1) continue;
@@ -37,6 +42,28 @@ export async function autoDetectAndStoreRepos(userId: number, token: string): Pr
       .set({ githubFullName: matches[0].full_name })
       .where(and(eq(schema.projectProfiles.id, p.id), eq(schema.projectProfiles.userId, userId)));
     filled++;
+  }
+
+  let created = 0;
+  for (const r of repos) {
+    if (r.fork || r.archived) continue;
+    const slug = r.name.toLowerCase();
+    if (existingBySlug.has(slug)) continue;
+    if (existingByFullName.has(r.full_name.toLowerCase())) continue;
+    await db.insert(schema.projectProfiles).values({
+      userId,
+      slug,
+      name: r.name,
+      path: r.full_name,
+      githubFullName: r.full_name,
+      profileHash: "pending",
+      active: true,
+      included: true,
+      sensitivity: "low",
+      llmProvider: "auto",
+      updatedAt: new Date(),
+    });
+    created++;
   }
 
   const IGNORE = new Set(["Makefile", "Dockerfile", "Shell", "Batchfile", "PowerShell", "PLSQL", "TSQL", "PLpgSQL", "HCL", "Roff", "TeX", "HTML", "CSS", "SCSS", "Less", "MDX"]);
@@ -51,15 +78,16 @@ export async function autoDetectAndStoreRepos(userId: number, token: string): Pr
     .slice(0, 4)
     .map(([k]) => k);
   if (languages.length > 0) {
-    const existing = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, userId)).get();
+    const existingSettings = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, userId)).get();
     const csv = languages.join(",");
-    if (existing) {
+    if (existingSettings) {
       await db.update(schema.userSettings).set({ detectedLanguages: csv, updatedAt: new Date() }).where(eq(schema.userSettings.userId, userId));
     } else {
       await db.insert(schema.userSettings).values({ userId, detectedLanguages: csv, updatedAt: new Date() });
     }
   }
 
-  console.log(`[github-repo-detect] user=${userId} filled=${filled}/${projects.length} languages=${languages.join(",")}`);
-  return { filled, total: projects.length, languages };
+  const totalAfter = existing.length + created;
+  console.log(`[github-repo-detect] user=${userId} filled=${filled}/${existing.length} created=${created} total=${totalAfter} languages=${languages.join(",")}`);
+  return { filled, created, total: totalAfter, languages };
 }
