@@ -23,6 +23,27 @@ import { totalCostUsd } from "../lib/pricing";
 import { recordEvent } from "./events";
 import { readUserSecret } from "../lib/user-secrets";
 
+function friendlyRegenReason(reason: string): string {
+  switch (reason) {
+    case "no-summary":
+    case "no-vectors":
+    case "no-activity":
+    case "no-summary-yet":
+      return "first run";
+    case "stale":
+    case "stale-summary":
+    case "stale-vectors":
+    case "stale-activity":
+      return "refreshing";
+    case "head-changed":
+      return "repo updated";
+    case "prompt-version-bump":
+      return "prompt updated";
+    default:
+      return reason;
+  }
+}
+
 export async function startPipelineForUser(userId: number): Promise<{ runId: number } | { skipped: string }> {
   const cfg = await resolveUserConfig(userId);
   const settings = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, userId)).get();
@@ -278,7 +299,7 @@ async function refreshStaleProjectSummaries(runId: number, userId: number): Prom
         );
       }
       if (!decision.regen) continue;
-      void recordEvent(runId, userId, "scan", `Refreshing project context for ${p.slug} (${decision.reason})`);
+      void recordEvent(runId, userId, "scan", `Refreshing project context for ${p.slug} (${friendlyRegenReason(decision.reason)})`);
       try {
         const summary = await generateProjectSummary({
           name: p.name,
@@ -336,7 +357,7 @@ async function refreshStaleSearchVectors(runId: number, userId: number): Promise
       } catch {
         continue;
       }
-      void recordEvent(runId, userId, "scan", `Generating search vectors for ${p.slug} (${decision.reason})`);
+      void recordEvent(runId, userId, "scan", `Generating search vectors for ${p.slug} (${friendlyRegenReason(decision.reason)})`);
       try {
         const vectors = await generateSearchVectors(summary, p.summaryHash);
         if (!vectors) continue;
@@ -411,7 +432,7 @@ async function refreshStaleActivity(runId: number, userId: number, cfg: UserConf
       });
       if (!decision.regen) continue;
 
-      void recordEvent(runId, userId, "scan", `Refreshing activity for ${p.slug} (${decision.reason})`);
+      void recordEvent(runId, userId, "scan", `Refreshing activity for ${p.slug} (${friendlyRegenReason(decision.reason)})`);
 
       try {
         const summary = await summariseActivity(activity, p.name, p.slug, {
