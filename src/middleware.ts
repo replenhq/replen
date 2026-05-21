@@ -100,7 +100,7 @@ export async function middleware(request: NextRequest) {
   return authMiddleware(request, {
     ...authConfig,
     loginPath: "/api/login",
-    logoutPath: "/api/logout",
+    logoutPath: "/__lib_logout_unused",
     handleValidToken: async (_tokens, headers) => {
       const merged = new Headers(headers);
       merged.set("x-nonce", nonce);

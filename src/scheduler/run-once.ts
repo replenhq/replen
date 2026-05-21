@@ -273,7 +273,11 @@ async function refreshStaleProjectSummaries(runId: number, userId: number): Prom
   const projects = await db
     .select()
     .from(schema.projectProfiles)
-    .where(and(eq(schema.projectProfiles.userId, userId), eq(schema.projectProfiles.active, true)));
+    .where(and(
+      eq(schema.projectProfiles.userId, userId),
+      eq(schema.projectProfiles.active, true),
+      eq(schema.projectProfiles.included, true),
+    ));
   if (projects.length === 0) return;
 
   const SUMMARY_CONCURRENCY = 3;
@@ -332,7 +336,11 @@ async function refreshStaleSearchVectors(runId: number, userId: number): Promise
   const projects = await db
     .select()
     .from(schema.projectProfiles)
-    .where(and(eq(schema.projectProfiles.userId, userId), eq(schema.projectProfiles.active, true)));
+    .where(and(
+      eq(schema.projectProfiles.userId, userId),
+      eq(schema.projectProfiles.active, true),
+      eq(schema.projectProfiles.included, true),
+    ));
   if (projects.length === 0) return;
 
   let regenerated = 0;
@@ -392,7 +400,11 @@ async function refreshStaleActivity(runId: number, userId: number, cfg: UserConf
   const projects = await db
     .select()
     .from(schema.projectProfiles)
-    .where(and(eq(schema.projectProfiles.userId, userId), eq(schema.projectProfiles.active, true)));
+    .where(and(
+      eq(schema.projectProfiles.userId, userId),
+      eq(schema.projectProfiles.active, true),
+      eq(schema.projectProfiles.included, true),
+    ));
   if (projects.length === 0) return;
   const token = cfg.githubToken;
 
