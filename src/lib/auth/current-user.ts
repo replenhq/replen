@@ -21,7 +21,22 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
 
   const uid = tokens.decodedToken.uid;
   const email = ((tokens.decodedToken.email as string) ?? "").trim().toLowerCase();
-  const emailVerified = Boolean((tokens.decodedToken as { email_verified?: boolean }).email_verified);
+  const dt = tokens.decodedToken as {
+    email_verified?: boolean;
+    source_sign_in_provider?: string;
+    firebase?: { sign_in_provider?: string; identities?: Record<string, unknown> };
+  };
+  const identities = dt.firebase?.identities ?? {};
+  const sourceProvider = dt.source_sign_in_provider ?? "";
+  const provider = dt.firebase?.sign_in_provider ?? "";
+  const isOAuthVerified =
+    "github.com" in identities ||
+    "google.com" in identities ||
+    sourceProvider === "github.com" ||
+    sourceProvider === "google.com" ||
+    provider === "github.com" ||
+    provider === "google.com";
+  const emailVerified = Boolean(dt.email_verified) || isOAuthVerified;
   const displayName = (tokens.decodedToken.name as string) ?? null;
 
   let row = await db
