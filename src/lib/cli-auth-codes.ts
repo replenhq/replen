@@ -2,7 +2,9 @@ import { randomBytes } from "node:crypto";
 
 type Entry = { token: string; base: string; userId: number; state: string; expiresAt: number };
 
-const codes = new Map<string, Entry>();
+const g = globalThis as unknown as { __replenCliAuthCodes?: Map<string, Entry> };
+g.__replenCliAuthCodes ??= new Map<string, Entry>();
+const codes = g.__replenCliAuthCodes;
 const TTL_MS = 2 * 60 * 1000;
 
 function purge(): void {

@@ -13,6 +13,7 @@ export const users = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
     lastLoginAt: integer("last_login_at", { mode: "timestamp" }),
     lastViewedAt: integer("last_viewed_at", { mode: "timestamp" }),
+    lastMcpCheckAt: integer("last_mcp_check_at", { mode: "timestamp" }),
     dekCiphertext: text("dek_ciphertext"),
   },
   (t) => ({

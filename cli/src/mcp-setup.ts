@@ -53,7 +53,43 @@ export async function setupMcp(token: string, base: string): Promise<void> {
     },
   };
 
-  writeJsonAtomic(CONFIG_PATH, { ...config, mcpServers });
+  const hooks = installSessionStartHook(
+    (config.hooks as Record<string, unknown> | undefined) ?? {},
+  );
+
+  writeJsonAtomic(CONFIG_PATH, { ...config, mcpServers, hooks });
 
   console.log(`  ✓ ${overwrite ? "Updated" : "Added"} "${SERVER_NAME}" in ${CONFIG_PATH}`);
+  console.log(`  ✓ Installed SessionStart hook (surfaces new matches automatically)`);
+}
+
+const HOOK_COMMAND = "npx --quiet replen check-new --hook";
+const HOOK_MARKER = "replen check-new --hook";
+
+type HookEntry = {
+  matcher?: string;
+  hooks?: Array<{ type: string; command?: string }>;
+};
+
+function installSessionStartHook(
+  existing: Record<string, unknown>,
+): Record<string, unknown> {
+  const sessionStart = ((existing.SessionStart as HookEntry[] | undefined) ?? []).slice();
+
+  const ours: HookEntry = {
+    matcher: "*",
+    hooks: [{ type: "command", command: HOOK_COMMAND }],
+  };
+
+  const idx = sessionStart.findIndex((entry) =>
+    (entry.hooks ?? []).some((h) => typeof h.command === "string" && h.command.includes(HOOK_MARKER)),
+  );
+
+  if (idx >= 0) {
+    sessionStart[idx] = ours;
+  } else {
+    sessionStart.push(ours);
+  }
+
+  return { ...existing, SessionStart: sessionStart };
 }

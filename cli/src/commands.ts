@@ -1,4 +1,5 @@
 import { apiGet, apiPost, loadConfigOrExit } from "./api.js";
+import { configPath } from "./config.js";
 
 function hasFlag(argv: string[], flag: string): boolean {
   return argv.includes(flag);
@@ -163,6 +164,157 @@ export async function runStarred(argv: string[]): Promise<void> {
     for (const m of r.matches) renderMatchLine(m, { showHandoff: true });
   } catch (e) {
     handleApiError(e);
+  }
+}
+
+export async function runCheckNew(argv: string[]): Promise<void> {
+  const hookMode = hasFlag(argv, "--hook");
+  const json = hasFlag(argv, "--json");
+  const repo = getFlag(argv, "--repo");
+
+  const { readConfig } = await import("./config.js");
+  const cfg = await readConfig();
+  if (!cfg) {
+    if (hookMode) return;
+    console.error("Not signed in. Run `npx replen` first.");
+    process.exit(1);
+  }
+
+  type CheckNewResp = {
+    hasNew: boolean;
+    count: number;
+    scopedTo: string | null;
+    since: string;
+    matches?: Array<{
+      matchId: number;
+      repo: string | null;
+      project: string;
+      relevance: string;
+      relevanceScore: number | null;
+      effortBand: string | null;
+      oneLine: string;
+    }>;
+  };
+
+  const query: Record<string, string | undefined> = {};
+  if (repo !== undefined) query.repo = repo;
+
+  let r: CheckNewResp;
+  try {
+    if (hookMode) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const url = new URL(cfg.base + "/api/mcp/check-new");
+        if (query.repo !== undefined) url.searchParams.set("repo", query.repo);
+        const res = await fetch(url, {
+          headers: { "x-digest-token": cfg.token, accept: "application/json" },
+          signal: ctrl.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        r = (await res.json()) as CheckNewResp;
+      } finally {
+        clearTimeout(timer);
+      }
+    } else {
+      r = await apiGet<CheckNewResp>(cfg, "/api/mcp/check-new", query);
+    }
+  } catch (e) {
+    if (hookMode) {
+      try {
+        const { appendFile } = await import("node:fs/promises");
+        await appendFile(
+          configPath().replace(/config\.json$/, "check-new-hook.log"),
+          `${new Date().toISOString()} ${(e as Error).message ?? String(e)}\n`,
+        );
+      } catch {
+      }
+      return;
+    }
+    handleApiError(e);
+    return;
+  }
+
+  if (json) {
+    console.log(JSON.stringify(r, null, 2));
+    return;
+  }
+
+  if (!r.hasNew) {
+    if (!hookMode) {
+      const scope = r.scopedTo ? ` for ${r.scopedTo}` : "";
+      console.log(`No new actionable matches${scope} since you last engaged.`);
+    }
+    return;
+  }
+
+  const scope = r.scopedTo ?? "your projects";
+  const banner = `Replen: ${r.count} new actionable match${r.count === 1 ? "" : "es"} for ${scope} since you last engaged.`;
+  console.log(banner);
+  console.log("");
+  for (const m of r.matches ?? []) {
+    const effort = m.effortBand ? ` · ${m.effortBand}` : "";
+    const score = m.relevanceScore != null ? ` ${m.relevanceScore}` : "";
+    const repoName = m.repo ?? "(no repo)";
+    console.log(`  • ${repoName} (${m.relevance}${score}${effort})`);
+    if (m.oneLine) console.log(`    ${m.oneLine}`);
+  }
+  console.log("");
+  console.log("Call replen_today for the full writeups.");
+}
+
+export async function runWatch(argv: string[]): Promise<void> {
+  const cfg = await loadConfigOrExit();
+  const json = hasFlag(argv, "--json");
+  const noBell = hasFlag(argv, "--no-bell");
+  const intervalSec = Math.max(30, Number(getFlag(argv, "--interval") ?? 300));
+  const days = Number(getFlag(argv, "--days") ?? 2);
+  const project = getFlag(argv, "--project");
+  const relevance = getFlag(argv, "--relevance") ?? "high,medium";
+
+  const seen = new Set<number>();
+  let firstPass = true;
+
+  if (!json) {
+    const target = project ? ` · project=${project}` : "";
+    console.log(`Watching for new ${relevance} matches${target} · poll every ${intervalSec}s · Ctrl-C to stop.`);
+  }
+
+  while (true) {
+    let r: { days: number; count: number; matches: Match[] };
+    try {
+      r = await apiGet<{ days: number; count: number; matches: Match[] }>(cfg, "/api/mcp/today", {
+        days,
+        relevance,
+        project,
+      });
+    } catch (e) {
+      console.error(`✗ ${(e as Error).message ?? String(e)} (retrying in ${intervalSec}s)`);
+      await sleep(intervalSec * 1000);
+      continue;
+    }
+
+    const fresh: Match[] = [];
+    for (const m of r.matches) {
+      if (!seen.has(m.matchId)) {
+        if (!firstPass) fresh.push(m);
+        seen.add(m.matchId);
+      }
+    }
+
+    if (json) {
+      console.log(JSON.stringify({ ts: new Date().toISOString(), new: fresh.length, matches: fresh }));
+    } else if (fresh.length > 0) {
+      const stamp = new Date().toISOString().slice(11, 19);
+      console.log(`\n[${stamp}] ${fresh.length} new:`);
+      for (const m of fresh) renderMatchLine(m);
+      if (!noBell) process.stdout.write("\x07");
+    } else if (firstPass) {
+      console.log(`Baseline: ${seen.size} match(es) already in feed; will alert on anything new.`);
+    }
+
+    firstPass = false;
+    await sleep(intervalSec * 1000);
   }
 }
 
