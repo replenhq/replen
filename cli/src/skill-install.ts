@@ -1,0 +1,48 @@
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SELF_DIR = dirname(fileURLToPath(import.meta.url));
+const BUNDLED_SKILLS_ROOT = join(SELF_DIR, "..", "extras", "skills");
+
+const CLAUDE_SKILLS_ROOT = join(homedir(), ".claude", "skills");
+
+type SkillSpec = {
+  name: string;
+  files: string[];
+};
+
+const SKILLS: SkillSpec[] = [
+  {
+    name: "replen-match",
+    files: ["replen-match/SKILL.md"],
+  },
+];
+
+export function installSkills(): void {
+  if (!existsSync(BUNDLED_SKILLS_ROOT)) {
+    console.warn(`  · skills bundle not found at ${BUNDLED_SKILLS_ROOT}; skipping skill install`);
+    return;
+  }
+  mkdirSync(CLAUDE_SKILLS_ROOT, { recursive: true });
+  let installed = 0;
+  for (const skill of SKILLS) {
+    for (const rel of skill.files) {
+      const src = join(BUNDLED_SKILLS_ROOT, rel);
+      const dst = join(CLAUDE_SKILLS_ROOT, rel);
+      if (!existsSync(src)) {
+        console.warn(`  · missing in bundle: ${rel}`);
+        continue;
+      }
+      mkdirSync(dirname(dst), { recursive: true });
+      const body = readFileSync(src);
+      writeFileSync(dst, body);
+      installed++;
+    }
+    console.log(`  ✓ Installed skill: ${skill.name} → ~/.claude/skills/${skill.name}/`);
+  }
+  if (installed === 0) {
+    console.warn(`  · no skill files installed (bundle present but empty)`);
+  }
+}

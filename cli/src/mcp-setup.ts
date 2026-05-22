@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
+import { installSkills } from "./skill-install.js";
 
 const SERVER_NAME = "replen";
 const CONFIG_PATH = join(homedir(), ".claude.json");
@@ -61,6 +62,8 @@ export async function setupMcp(token: string, base: string): Promise<void> {
 
   console.log(`  ✓ ${overwrite ? "Updated" : "Added"} "${SERVER_NAME}" in ${CONFIG_PATH}`);
   console.log(`  ✓ Installed SessionStart hook (surfaces new matches automatically)`);
+
+  installSkills();
 }
 
 const HOOK_COMMAND = "npx --quiet replen check-new --hook";

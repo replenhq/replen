@@ -1,0 +1,225 @@
+import { NextResponse } from "next/server";
+import { db, schema } from "@/db/client";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { authenticate, corsHeaders } from "../../mcp/_auth";
+import { checkEligibility } from "@/analyzer/eligibility";
+import type { RepoShape } from "@/fetchers/repo-shape";
+
+export async function GET(req: Request) {
+  const auth = await authenticate(req);
+  if (!auth) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: corsHeaders });
+  }
+
+  const url = new URL(req.url);
+  const days = Math.min(Math.max(parseInt(url.searchParams.get("days") ?? "2", 10) || 2, 1), 30);
+  const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") ?? "20", 10) || 20, 1), 50);
+  const repoFilter = url.searchParams.get("repo")?.trim().toLowerCase() || null;
+
+  const filterMode = (auth.settings.filterMode ?? "tags") as "zero-knowledge" | "tags" | "fingerprint";
+
+  let scopedProjectId: number | null = null;
+  let scopedProject: typeof schema.projectProfiles.$inferSelect | null = null;
+  if (repoFilter) {
+    const p = await db
+      .select()
+      .from(schema.projectProfiles)
+      .where(and(
+        eq(schema.projectProfiles.userId, auth.userId),
+        sql`LOWER(${schema.projectProfiles.githubFullName}) = ${repoFilter}`,
+      ))
+      .get();
+    if (p) {
+      scopedProjectId = p.id;
+      scopedProject = p;
+    } else {
+      return NextResponse.json(
+        {
+          filterMode,
+          scopedTo: repoFilter,
+          days,
+          totalConsidered: 0,
+          afterEligibility: 0,
+          afterFilter: 0,
+          candidates: [],
+          note: "repo not in your project list; pass repo='' for the global firehose",
+        },
+        { headers: corsHeaders },
+      );
+    }
+  }
+
+  let userTagSet = new Set<string>();
+  if (filterMode === "tags" || filterMode === "fingerprint") {
+    const tagSourceRows = scopedProjectId
+      ? [scopedProject!]
+      : await db
+          .select()
+          .from(schema.projectProfiles)
+          .where(and(
+            eq(schema.projectProfiles.userId, auth.userId),
+            eq(schema.projectProfiles.active, true),
+            eq(schema.projectProfiles.included, true),
+          ));
+    for (const p of tagSourceRows) {
+      if (!p.tags) continue;
+      try {
+        const arr = JSON.parse(p.tags);
+        if (Array.isArray(arr)) {
+          for (const t of arr) {
+            if (typeof t === "string") userTagSet.add(t.toLowerCase());
+          }
+        }
+      } catch {
+      }
+    }
+  }
+
+  const since = new Date(Date.now() - days * 24 * 3600 * 1000);
+  const cands = await db
+    .select()
+    .from(schema.candidates)
+    .where(and(
+      eq(schema.candidates.userId, auth.userId),
+      gte(schema.candidates.fetchedAt, since),
+    ))
+    .orderBy(desc(schema.candidates.score), desc(schema.candidates.fetchedAt))
+    .limit(500);
+
+  const totalConsidered = cands.length;
+
+  const stateRows = await db
+    .select({ repoId: schema.userMatchState.repoId })
+    .from(schema.userMatchState)
+    .where(and(
+      eq(schema.userMatchState.userId, auth.userId),
+      inArray(schema.userMatchState.status, ["starred", "hidden", "handed_off"]),
+    ));
+  const excludedRepoIds = new Set(stateRows.map((r) => r.repoId));
+
+  const eligibilityCtx = {
+    detectedLanguages: auth.settings.detectedLanguages ?? null,
+    knownDeps: null,
+  };
+  type CandidateRow = typeof schema.candidates.$inferSelect;
+  const eligible: CandidateRow[] = [];
+  for (const c of cands) {
+    const owner = c.githubUrl ? extractOwnerName(c.githubUrl)?.owner ?? null : null;
+    const name = c.githubUrl ? extractOwnerName(c.githubUrl)?.name ?? null : null;
+    const v = checkEligibility(
+      {
+        primaryLanguage: c.primaryLanguage,
+        repoShape: (c.repoShape as RepoShape | null) ?? null,
+        postedAt: c.postedAt,
+        score: c.score,
+        source: c.source,
+        owner,
+        name,
+      },
+      eligibilityCtx,
+    );
+    if (v.eligible) eligible.push(c);
+  }
+  const afterEligibility = eligible.length;
+
+  const filtered: Array<CandidateRow & { whyShortlisted: string }> = [];
+  for (const c of eligible) {
+    const reasons: string[] = [];
+    if (filterMode === "zero-knowledge") {
+      reasons.push("zero-knowledge mode: no per-user filter applied");
+    } else if (filterMode === "tags" || filterMode === "fingerprint") {
+      let topicHits: string[] = [];
+      try {
+        const candTopics: string[] = c.topics ? JSON.parse(c.topics) : [];
+        topicHits = candTopics.map((t) => t.toLowerCase()).filter((t) => userTagSet.has(t));
+      } catch {
+      }
+      const langHit = c.primaryLanguage && userTagSet.has(c.primaryLanguage.toLowerCase());
+      if (userTagSet.size === 0) {
+        reasons.push("no project tags configured; showing unfiltered");
+      } else if (topicHits.length === 0 && !langHit) {
+        continue;
+      } else {
+        if (langHit) reasons.push(`language match: ${c.primaryLanguage}`);
+        if (topicHits.length > 0) reasons.push(`topic overlap: ${topicHits.slice(0, 3).join(", ")}`);
+      }
+    }
+    filtered.push({ ...c, whyShortlisted: reasons.join("; ") || "candidate eligible" });
+  }
+  const afterFilter = filtered.length;
+
+  const repoIds = [...new Set(filtered.map((c) => c.githubUrl ? null : null).filter(Boolean))];
+  void repoIds;
+
+  const ownerNamePairs = filtered
+    .map((c) => {
+      const on = c.githubUrl ? extractOwnerName(c.githubUrl) : null;
+      return on ? { ...c, owner: on.owner, name: on.name } : null;
+    })
+    .filter((x): x is (CandidateRow & { whyShortlisted: string; owner: string; name: string }) => x !== null);
+
+  const repoLookups = await Promise.all(
+    ownerNamePairs.map(async (c) => {
+      const r = await db
+        .select()
+        .from(schema.repos)
+        .where(and(eq(schema.repos.owner, c.owner), eq(schema.repos.name, c.name)))
+        .get();
+      return { c, r };
+    }),
+  );
+
+  const candidatesOut = repoLookups
+    .filter(({ r }) => r && !excludedRepoIds.has(r.id))
+    .slice(0, limit)
+    .map(({ c, r }) => ({
+      candidateId: c.id,
+      repoId: r!.id,
+      repo: `${r!.owner}/${r!.name}`,
+      url: r!.url,
+      description: r!.description,
+      stars: r!.stars,
+      language: r!.primaryLanguage,
+      license: r!.license,
+      topics: c.topics ? safeParseJsonArray(c.topics) : [],
+      repoShape: c.repoShape,
+      source: c.source,
+      postedAt: c.postedAt?.toISOString() ?? null,
+      pushedAt: r!.pushedAt?.toISOString() ?? null,
+      whyShortlisted: c.whyShortlisted,
+      projectMatch: scopedProject?.slug ?? null,
+    }));
+
+  return NextResponse.json(
+    {
+      filterMode,
+      scopedTo: scopedProject ? `${scopedProject.slug} (${scopedProject.githubFullName})` : null,
+      days,
+      totalConsidered,
+      afterEligibility,
+      afterFilter,
+      returned: candidatesOut.length,
+      candidates: candidatesOut,
+    },
+    { headers: corsHeaders },
+  );
+}
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: corsHeaders });
+}
+
+function extractOwnerName(url: string): { owner: string; name: string } | null {
+  const m = url.match(/github\.com\/([^/]+)\/([^/?#]+?)(?:\.git)?(?:[/?#]|$)/i);
+  if (!m) return null;
+  return { owner: m[1], name: m[2] };
+}
+
+function safeParseJsonArray(raw: string): string[] {
+  try {
+    const a = JSON.parse(raw);
+    return Array.isArray(a) ? a.filter((s): s is string => typeof s === "string") : [];
+  } catch {
+    return [];
+  }
+}

@@ -52,6 +52,8 @@ export const userSettings = sqliteTable(
     ingestTokenExpiresAt: integer("ingest_token_expires_at", { mode: "timestamp" }),
     ingestTokenLastUsedAt: integer("ingest_token_last_used_at", { mode: "timestamp" }),
     detectedLanguages: text("detected_languages"),
+    filterMode: text("filter_mode").notNull().default("tags"),
+    subscriptionTier: text("subscription_tier").notNull().default("skill"),
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
   (t) => ({
@@ -194,11 +196,33 @@ export const projectProfiles = sqliteTable(
     sensitivity: text("sensitivity").notNull().default("low"),
     llmProvider: text("llm_provider").notNull().default("auto"),
     githubFullName: text("github_full_name"),
+    tags: text("tags"),
+    fingerprintHash: text("fingerprint_hash"),
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
   (t) => ({
     uniqSlug: uniqueIndex("uniq_profile_user_slug").on(t.userId, t.slug),
     idxUser: index("idx_profile_user").on(t.userId),
+  })
+);
+
+export const userMatchState = sqliteTable(
+  "user_match_state",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    repoId: integer("repo_id").notNull().references(() => repos.id, { onDelete: "cascade" }),
+    projectId: integer("project_id").references(() => projectProfiles.id, { onDelete: "set null" }),
+    status: text("status").notNull(),
+    surfacedAt: integer("surfaced_at", { mode: "timestamp" }).notNull(),
+    actionAt: integer("action_at", { mode: "timestamp" }),
+    handoffPrUrl: text("handoff_pr_url"),
+    userNote: text("user_note"),
+  },
+  (t) => ({
+    uniqUserRepoProject: uniqueIndex("uniq_user_match_state_repo_project").on(t.userId, t.repoId, t.projectId),
+    idxUserStatus: index("idx_user_match_state_user_status").on(t.userId, t.status),
+    idxUserSurfaced: index("idx_user_match_state_surfaced").on(t.userId, t.surfacedAt),
   })
 );
 
