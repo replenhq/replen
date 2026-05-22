@@ -93,6 +93,12 @@ export async function middleware(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith("/api/mcp/")) {
     return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
   }
+  if (
+    request.nextUrl.pathname.startsWith("/api/inventory/") ||
+    request.nextUrl.pathname === "/api/state"
+  ) {
+    return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
+  }
   if (request.nextUrl.pathname.startsWith("/api/cli-auth/exchange")) {
     return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
   }
