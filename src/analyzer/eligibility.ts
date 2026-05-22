@@ -6,10 +6,13 @@ export type EligibilityInput = {
   postedAt: Date | null;
   score: number | null;
   source: string;
+  owner?: string | null;
+  name?: string | null;
 };
 
 export type EligibilityContext = {
   detectedLanguages: string | null;
+  knownDeps?: Set<string> | null;
 };
 
 export type EligibilityVerdict =
@@ -40,6 +43,14 @@ export function checkEligibility(
   ctx: EligibilityContext,
 ): EligibilityVerdict {
   const shape = c.repoShape ?? "unknown";
+
+  if (ctx.knownDeps && ctx.knownDeps.size > 0) {
+    const owner = c.owner?.toLowerCase();
+    const name = c.name?.toLowerCase();
+    if ((owner && ctx.knownDeps.has(owner)) || (name && ctx.knownDeps.has(name))) {
+      return { eligible: false, reason: "already in your manifests" };
+    }
+  }
 
   if (shape === "aggregator") {
     return { eligible: false, reason: "aggregator (platform / awesome-list / SDK suite)" };

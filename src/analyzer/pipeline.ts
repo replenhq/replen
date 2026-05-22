@@ -18,6 +18,7 @@ import { recordEvent } from "../scheduler/events";
 import { LlmQuotaError } from "./llm";
 import { decideMatchFilter } from "./match-filters";
 import { checkEligibility, summariseDrops, type EligibilityVerdict } from "./eligibility";
+import { getKnownDeps } from "./known-deps";
 import type { RepoShape } from "../fetchers/repo-shape";
 
 const HOURS = 36;
@@ -86,7 +87,14 @@ async function runAnalysisInner(runId: number, userId: number) {
     .from(schema.userSettings)
     .where(eq(schema.userSettings.userId, userId))
     .get();
-  const eligibilityCtx = { detectedLanguages: userSettings?.detectedLanguages ?? null };
+  const knownDeps = await getKnownDeps(userId, readRunOrEnv("githubToken", "GITHUB_TOKEN")).catch((e) => {
+    console.warn(`[pipeline] getKnownDeps failed; degrading without dedup signal:`, e);
+    return new Set<string>();
+  });
+  const eligibilityCtx = {
+    detectedLanguages: userSettings?.detectedLanguages ?? null,
+    knownDeps,
+  };
   const cands: typeof candsRaw = [];
   const drops: Array<{ reason: string }> = [];
   const forceApproachByKey = new Map<string, "cleanroom-rebuild">();
@@ -100,6 +108,8 @@ async function runAnalysisInner(runId: number, userId: number) {
         postedAt: c.postedAt,
         score: c.score,
         source: c.source,
+        owner: m ? m[1] : null,
+        name: m ? m[2] : null,
       },
       eligibilityCtx,
     );
