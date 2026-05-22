@@ -1,6 +1,6 @@
 import { chatCompletion, triageModel } from "../analyzer/llm";
 
-export const PROMPT_VERSION = "1";
+export const PROMPT_VERSION = "2";
 
 export const STALENESS_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -49,10 +49,13 @@ export type SummarizeInput = {
   readmeMd: string | null;
   claudeMd: string | null;
   techSummary: string | null;
+  shape: import("./loader").ProjectShape | null;
 };
 
 const PER_FILE_CHARS = 8000;
-const TOTAL_INPUT_CHARS = 24000;
+const TOTAL_INPUT_CHARS = 48000;
+const FILE_TREE_CAP = 250;
+const STRUCTURED_PROMPT_CHARS = 24_000;
 
 const SYSTEM_PROMPT = `You extract a structured summary of a software project so that another
 system (replen) can later find tools and libraries that would improve the
@@ -78,6 +81,14 @@ Rules:
   sidecar process.
 - If the docs are sparse, the summary should be sparse. Don't pad. Don't
   invent capabilities or outcomes that aren't grounded in the input.
+- The "Repo file tree" + "Structured signal files" sections (when present)
+  are GROUND TRUTH about the project's actual shape. Trust them over the
+  prose docs when they conflict — a docs description of "we use Postgres"
+  with no schema file is weaker evidence than a tree showing
+  prisma/schema.prisma with explicit models. Mention specific filenames /
+  directories in currentTech where they tell the matching system something
+  precise (e.g. currentTech.images: "branded social cards rendered in
+  lib/social/imageRenderer.ts").
 
 Output JSON only. No prose before or after. Schema:
 {
@@ -104,6 +115,18 @@ function buildUserPrompt(input: SummarizeInput): string {
   if (claudeMd) parts.push(`\n--- CLAUDE.md ---\n${claudeMd}`);
   if (readmeMd) parts.push(`\n--- README.md ---\n${readmeMd}`);
   if (techSummary) parts.push(`\n--- techSummary (manifest digest) ---\n${techSummary}`);
+  if (input.shape) {
+    const { fileTree, structured } = input.shape;
+    if (fileTree.length > 0) {
+      const stride = Math.max(1, Math.ceil(fileTree.length / FILE_TREE_CAP));
+      const sampled = stride === 1 ? fileTree : fileTree.filter((_, i) => i % stride === 0);
+      parts.push(`\n--- Repo file tree (${fileTree.length} files; showing ${sampled.length}) ---\n${sampled.join("\n")}`);
+    }
+    if (structured.length > 0) {
+      const trimmed = structured.slice(0, STRUCTURED_PROMPT_CHARS);
+      parts.push(`\n--- Structured signal files (schemas, configs, diagrams) ---\n${trimmed}`);
+    }
+  }
   const joined = parts.join("\n");
   return joined.length > TOTAL_INPUT_CHARS ? joined.slice(0, TOTAL_INPUT_CHARS) : joined;
 }

@@ -173,6 +173,7 @@ export const projectProfiles = sqliteTable(
     readmeMd: text("readme_md"),
     claudeMd: text("claude_md"),
     techSummary: text("tech_summary"),
+    shapeJson: text("shape_json"),
     searchKeywords: text("search_keywords"),
     profileHash: text("profile_hash").notNull(),
     summaryJson: text("summary_json"),

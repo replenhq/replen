@@ -9,6 +9,11 @@ export type DiscoverOpts = {
   extraDocCharLimit?: number;
 };
 
+export type ProjectShape = {
+  fileTree: string[];
+  structured: string;
+};
+
 export type LocalProject = {
   slug: string;
   path: string;
@@ -16,6 +21,7 @@ export type LocalProject = {
   readmeMd: string | null;
   claudeMd: string | null;
   techSummary: string | null;
+  shape: ProjectShape | null;
   profileHash: string;
   active: boolean;
   included?: boolean;
@@ -70,6 +76,173 @@ const DEFAULT_AUX_PATTERNS = [
   ".specify/specs/**/*.md",
   ".specify/memory/*.md",
 ];
+
+const SHAPE_PATH_DENY_PREFIXES = [
+  "node_modules/",
+  ".next/",
+  "dist/",
+  "build/",
+  "out/",
+  "target/",
+  "coverage/",
+  ".pytest_cache/",
+  "__pycache__/",
+  ".venv/",
+  "venv/",
+  ".idea/",
+  ".vscode/",
+  ".git/",
+  ".cache/",
+  ".turbo/",
+  ".parcel-cache/",
+  "artifacts-zk/",
+  "cache-zk/",
+];
+const SHAPE_PATH_DENY_SUFFIXES = [
+  "/.DS_Store", ".DS_Store",
+  "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
+  "Cargo.lock", "Pipfile.lock", "poetry.lock", "uv.lock",
+  ".map", ".min.js", ".min.css", ".bundle.js",
+];
+const SHAPE_SECURITY_DENY = [
+  ".env",
+  ".pem", ".key", ".p12", ".pfx", ".asc",
+  "credentials", "secrets/",
+  "id_rsa", "id_ed25519",
+];
+
+const SHAPE_EXACT_NAMES = [
+  "tsconfig.json", "next.config.js", "next.config.mjs", "next.config.ts",
+  "vite.config.js", "vite.config.ts", "vite.config.mjs",
+  "Dockerfile", "dockerfile", "docker-compose.yml", "docker-compose.yaml",
+  "fly.toml", "vercel.json", "netlify.toml", "apphosting.yaml", "render.yaml",
+  "wrangler.toml", "wrangler.jsonc",
+  "tailwind.config.js", "tailwind.config.ts", "postcss.config.js",
+  "drizzle.config.ts", "drizzle.config.js",
+  "eslint.config.js", "eslint.config.mjs",
+  ".env.example", ".env.sample",
+  "pyproject.toml",
+  "hardhat.config.js", "hardhat.config.ts", "hardhat.config.cjs",
+  "foundry.toml",
+];
+const SHAPE_GLOB_PATTERNS = [
+  "prisma/schema.prisma",
+  "**/schema.prisma",
+  "db/schema.ts", "db/schema.js",
+  "src/db/schema.ts", "src/db/schema.js",
+  "migrations/*.sql",
+  "db/migrations/*.sql",
+  "prisma/migrations/**/migration.sql",
+  "**/*.mmd",
+  "**/*.puml",
+  "**/*.plantuml",
+  "**/*.dot",
+  "**/*.d2",
+  "docs/**/*.drawio.svg",
+  "docs/**/*.drawio",
+  "**/*.tf",
+  "k8s/**/*.yaml",
+  "kubernetes/**/*.yaml",
+  ".github/workflows/*.yml",
+  ".github/workflows/*.yaml",
+];
+const SHAPE_PER_FILE_CHARS = 10_000;
+const SHAPE_STRUCTURED_TOTAL_CAP = 60_000;
+const SHAPE_FILETREE_CAP = 500;
+
+export function parseShapeJson(raw: string | null | undefined): ProjectShape | null {
+  if (!raw) return null;
+  try {
+    const o = JSON.parse(raw) as Partial<ProjectShape>;
+    const fileTree = Array.isArray(o?.fileTree)
+      ? o.fileTree.filter((s): s is string => typeof s === "string")
+      : [];
+    const structured = typeof o?.structured === "string" ? o.structured : "";
+    if (fileTree.length === 0 && structured.length === 0) return null;
+    return { fileTree, structured };
+  } catch {
+    return null;
+  }
+}
+
+function isPathDenied(path: string): boolean {
+  for (const sec of SHAPE_SECURITY_DENY) {
+    if (path.includes(sec)) return true;
+  }
+  for (const prefix of SHAPE_PATH_DENY_PREFIXES) {
+    if (path === prefix.slice(0, -1) || path.startsWith(prefix)) return true;
+    if (path.includes("/" + prefix)) return true;
+  }
+  for (const suffix of SHAPE_PATH_DENY_SUFFIXES) {
+    if (path.endsWith(suffix)) return true;
+  }
+  return false;
+}
+
+async function buildProjectShape(
+  owner: string,
+  repoName: string,
+  ref: string,
+  blobs: TreeEntry[],
+  token: string,
+): Promise<ProjectShape | null> {
+  const allowedPaths: string[] = [];
+  for (const b of blobs) {
+    if (b.type !== "blob") continue;
+    if (isPathDenied(b.path)) continue;
+    allowedPaths.push(b.path);
+  }
+  allowedPaths.sort();
+  const fileTree = allowedPaths.slice(0, SHAPE_FILETREE_CAP);
+
+  const exactSet = new Set(SHAPE_EXACT_NAMES);
+  const globRegexes = SHAPE_GLOB_PATTERNS.map(globToRegex);
+  const migrationMatches: string[] = [];
+  const otherMatches: string[] = [];
+  for (const b of blobs) {
+    if (b.type !== "blob") continue;
+    if (isPathDenied(b.path)) continue;
+    if (!b.path.includes("/") && exactSet.has(b.path)) {
+      otherMatches.push(b.path);
+      continue;
+    }
+    for (const rx of globRegexes) {
+      if (rx.test(b.path)) {
+        if (b.path.includes("migrations/") || b.path.includes("migration.sql")) {
+          migrationMatches.push(b.path);
+        } else {
+          otherMatches.push(b.path);
+        }
+        break;
+      }
+    }
+  }
+  migrationMatches.sort();
+  const migrationsToFetch = migrationMatches.slice(-5);
+  const toFetch = [...otherMatches, ...migrationsToFetch];
+  const uniq = Array.from(new Set(toFetch));
+
+  const parts: string[] = [];
+  let total = 0;
+  for (const path of uniq) {
+    if (total >= SHAPE_STRUCTURED_TOTAL_CAP) break;
+    try {
+      const content = await fetchFile(owner, repoName, path, token, ref);
+      if (!content) continue;
+      const trimmed = content.slice(0, SHAPE_PER_FILE_CHARS);
+      const block = `# === file: ${path} ===\n${trimmed}`;
+      if (total + block.length > SHAPE_STRUCTURED_TOTAL_CAP * 1.5) break;
+      parts.push(block);
+      total += block.length;
+    } catch (e) {
+      if (e instanceof GitHubApiError && (e.status === 403 || e.status === 429)) throw e;
+    }
+  }
+  const structured = parts.join("\n\n");
+
+  if (fileTree.length === 0 && structured.length === 0) return null;
+  return { fileTree, structured };
+}
 
 export type DiscoverResult = {
   projects: LocalProject[];
@@ -129,11 +302,19 @@ export async function discoverProjectsForUser(
       : [];
     const claudeMd = mergeExtraIntoClaudeMd(claudeMdRaw, extraDocs);
     const techSummary = await buildTechSummaryFromTree(owner, repoName, head.headSha, blobs, blobPaths, token);
+    let shape: ProjectShape | null = null;
+    try {
+      shape = await buildProjectShape(owner, repoName, head.headSha, blobs, token);
+    } catch (e) {
+      if (e instanceof GitHubApiError && (e.status === 403 || e.status === 429)) throw e;
+      console.warn(`[loader] shape ${row.githubFullName} failed:`, (e as Error).message);
+    }
 
     const hasManifest = MANIFEST_NAMES.some((n) => blobPaths.has(n));
-    if (!docMd && !claudeMd && !hasManifest) continue;
+    if (!docMd && !claudeMd && !hasManifest && !shape) continue;
 
-    const profile = `${docMd ?? ""}\n---\n${claudeMd ?? ""}\n---\n${techSummary ?? ""}`;
+    const shapeForHash = shape ? `${shape.fileTree.join("\n")}\n${shape.structured}` : "";
+    const profile = `${docMd ?? ""}\n---\n${claudeMd ?? ""}\n---\n${techSummary ?? ""}\n---\n${shapeForHash}`;
     const profileHash = createHash("sha1").update(profile).digest("hex");
     out.push({
       slug: row.slug,
@@ -142,6 +323,7 @@ export async function discoverProjectsForUser(
       readmeMd: docMd,
       claudeMd,
       techSummary,
+      shape,
       profileHash,
       active: docMd !== null || claudeMd !== null || techSummary !== null,
     });
@@ -282,6 +464,7 @@ export async function upsertProjects(projects: LocalProject[], userId: number) {
             readmeMd: p.readmeMd,
             claudeMd: p.claudeMd,
             techSummary: p.techSummary,
+            shapeJson: p.shape ? JSON.stringify(p.shape) : null,
             profileHash: p.profileHash,
             active: p.active,
             ...(hashChanged ? { searchKeywords: null } : {}),
@@ -299,6 +482,7 @@ export async function upsertProjects(projects: LocalProject[], userId: number) {
         readmeMd: p.readmeMd,
         claudeMd: p.claudeMd,
         techSummary: p.techSummary,
+        shapeJson: p.shape ? JSON.stringify(p.shape) : null,
         profileHash: p.profileHash,
         active: p.active,
         included: true,
