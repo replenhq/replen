@@ -42,6 +42,14 @@ export async function sendDigestEmail(runId: number, userId: number, cfg: UserCo
     return false;
   }
 
+  const actionableCount = matchesForRun.filter(
+    (m) => m.relevance === "high" || m.relevance === "medium",
+  ).length;
+  if (actionableCount === 0) {
+    console.log(`[email] user=${userId} ${matchesForRun.length} matches but none high/medium; skipping (calm cadence)`);
+    return false;
+  }
+
   const repoIds = [...new Set(matchesForRun.map((m) => m.repoId))];
   const repoMap = new Map<number, Repo>();
   if (repoIds.length > 0) {
@@ -67,12 +75,13 @@ export async function sendDigestEmail(runId: number, userId: number, cfg: UserCo
 
   const html = renderHtml(matchesForRun, repoMap, projectMap, bookmarkDateById);
   const text = renderText(matchesForRun, repoMap, projectMap);
-  const today = new Date().toISOString().slice(0, 10);
+
+  const subject = buildSubject(matchesForRun, repoMap, projectMap);
 
   const r = await provider.send({
     from: `"${fromName}" <${fromAddr}>`,
     to,
-    subject: `Replen digest - ${today} - ${matchesForRun.length} matches`,
+    subject,
     html,
     text,
   });
@@ -85,6 +94,33 @@ export async function sendDigestEmail(runId: number, userId: number, cfg: UserCo
 
 function writeupBody(m: Match): string {
   return (m.writeupMd ?? "").split("\n\n- - -\n")[0]?.trim() || m.summary || "";
+}
+
+function buildSubject(matches: Match[], repos: Map<number, Repo>, projects: Map<number, Project>): string {
+  const actionable = matches.filter((m) => m.relevance === "high" || m.relevance === "medium");
+  const top = [...actionable].sort((a, b) => {
+    if (a.relevance !== b.relevance) return a.relevance === "high" ? -1 : 1;
+    return (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0);
+  })[0];
+  if (!top) return "Replen — new matches";
+  const repo = repos.get(top.repoId);
+  const projSlug = top.projectId ? projects.get(top.projectId)?.slug ?? null : null;
+  const inProject = projSlug ? ` in ${projSlug}` : "";
+  const more = actionable.length - 1;
+  const moreSuffix = more > 0 ? ` + ${more} more` : "";
+  const tierSuffix = ` (${top.relevance})`;
+
+  if (top.discoveryMode === "prune" && top.prunedDepName) {
+    const dep = top.prunedDepName;
+    if (top.prunedDepAction === "replace" && top.prunedDepReplacement) {
+      return `Replace ${dep} with ${top.prunedDepReplacement}${inProject}${moreSuffix}${tierSuffix}`;
+    }
+    if (top.prunedDepAction === "drop") {
+      return `Drop ${dep}${inProject}${moreSuffix}${tierSuffix}`;
+    }
+  }
+  const repoLabel = repo ? `${repo.owner}/${repo.name}` : "new match";
+  return `${repoLabel}${inProject}${moreSuffix}${tierSuffix}`;
 }
 
 function relevanceColor(rel: string): { bg: string; fg: string } {

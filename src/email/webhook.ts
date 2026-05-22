@@ -14,7 +14,7 @@ export async function sendHighRelevanceWebhook(
     .where(and(
       eq(schema.matches.runId, runId),
       eq(schema.matches.userId, userId),
-      eq(schema.matches.relevance, "high"),
+      inArray(schema.matches.relevance, ["high", "medium"]),
     ))
     .orderBy(desc(schema.matches.relevanceScore))
     .limit(10);

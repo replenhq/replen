@@ -214,6 +214,7 @@ export const matches = sqliteTable(
     whyUseful: text("why_useful"),
     suggestedUse: text("suggested_use"),
     integrationApproach: text("integration_approach"),
+    effortBand: text("effort_band"),
     risks: text("risks"),
     writeupMd: text("writeup_md"),
     userStatus: text("user_status").notNull().default("unread"),
