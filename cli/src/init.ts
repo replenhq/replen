@@ -146,6 +146,11 @@ export async function runInit(): Promise<void> {
   await setupMcp(exchange.token, exchange.base);
 
   console.log("");
+  console.log("  Scanning your local repos for projects…");
+  const { syncDiscoveredProjects } = await import("./sync-projects.js");
+  await syncDiscoveredProjects({ token: exchange.token, base: exchange.base });
+
+  console.log("");
   console.log("  All set. Restart Claude Code and try:");
   console.log("    /replen-match       → triage today's candidates against this repo,");
   console.log("                         in-session, using your subscription tokens");

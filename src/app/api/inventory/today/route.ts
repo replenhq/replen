@@ -169,8 +169,16 @@ export async function GET(req: Request) {
     }),
   );
 
-  const candidatesOut = repoLookups
-    .filter(({ r }) => r && !excludedRepoIds.has(r.id))
+  const seenRepoIds = new Set<number>();
+  const dedup = repoLookups.filter(({ r }) => {
+    if (!r) return false;
+    if (excludedRepoIds.has(r.id)) return false;
+    if (seenRepoIds.has(r.id)) return false;
+    seenRepoIds.add(r.id);
+    return true;
+  });
+
+  const candidatesOut = dedup
     .slice(0, limit)
     .map(({ c, r }) => ({
       candidateId: c.id,

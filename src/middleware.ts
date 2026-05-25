@@ -95,7 +95,8 @@ export async function middleware(request: NextRequest) {
   }
   if (
     request.nextUrl.pathname.startsWith("/api/inventory/") ||
-    request.nextUrl.pathname === "/api/state"
+    request.nextUrl.pathname === "/api/state" ||
+    request.nextUrl.pathname === "/api/projects/bulk"
   ) {
     return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
   }

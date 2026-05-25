@@ -64,6 +64,12 @@ export async function setupMcp(token: string, base: string): Promise<void> {
   console.log(`  ✓ Installed SessionStart hook (surfaces new matches automatically)`);
 
   installSkills();
+
+  console.log("");
+  const { injectInstructions, summariseOutcome } = await import("./inject-instruction.js");
+  const outcome = await injectInstructions();
+  const summary = summariseOutcome(outcome);
+  if (summary) console.log(summary);
 }
 
 const HOOK_COMMAND = "npx --quiet replen check-new --hook";
