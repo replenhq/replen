@@ -23,6 +23,8 @@ export default async function Welcome({ searchParams }: { searchParams: Promise<
     .from(schema.digestRuns)
     .where(eq(schema.digestRuns.userId, user.id))
     .get();
+  const subscriptionTier = settings?.subscriptionTier ?? "skill";
+  if (subscriptionTier === "skill") redirect(returnTo ?? "/");
   if (hasGithub && hasLlm && hasRun) redirect(returnTo ?? "/");
 
   return (

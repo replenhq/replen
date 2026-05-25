@@ -12,7 +12,7 @@ import { isDemoUser } from "@/lib/auth/demo-mode";
 import { DemoMatchActions } from "@/components/DemoMatchActions";
 import { DemoStreamerProvider, DemoStreamerButton, DemoStreamerLog } from "@/components/DemoStreamer";
 import { SparseDocsCards, buildSparseProject, type SparseProject } from "@/components/SparseDocsCards";
-import { SkillTierBanner, fetchSubscriptionTier } from "@/components/SkillTierBanner";
+import { SkillTierBanner } from "@/components/SkillTierBanner";
 import { assessDocSparsity } from "@/projects/self-improvement";
 import { formatTimestampToMinute } from "@/lib/format-date";
 import type { CSSProperties } from "react";
@@ -31,7 +31,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
     .from(schema.digestRuns)
     .where(eq(schema.digestRuns.userId, user.id))
     .get();
-  if (!everRan && (!hasGithub || !hasLlm)) {
+  const subscriptionTier = settings?.subscriptionTier ?? "skill";
+  if (subscriptionTier === "hosted" && !everRan && (!hasGithub || !hasLlm)) {
     redirect("/welcome");
   }
 
@@ -304,7 +305,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
   });
 
   const demoMode = isDemoUser(user);
-  const subscriptionTier = await fetchSubscriptionTier(user.id);
 
   const feedBody = (
     <>

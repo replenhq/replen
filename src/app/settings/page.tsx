@@ -237,6 +237,8 @@ export default async function SettingsPage({ searchParams }: Params) {
     redirect(`/settings?newToken=${encodeURIComponent(fresh)}#ingest`);
   }
 
+  const isSkillTier = (s?.subscriptionTier ?? "skill") === "skill";
+
   return (
     <>
       <h1>Settings</h1>
@@ -291,6 +293,10 @@ export default async function SettingsPage({ searchParams }: Params) {
           </div>
         </Section>
 
+        <MaybeAdvanced
+          collapsed={isSkillTier}
+          summary="AI provider — not needed in skill mode (your AI tool's subscription handles reasoning). Click to configure for hosted-tier email/dashboard delivery."
+        >
         <Section title="AI provider">
           <p style={settingsHelp}>
             Replen makes around 50 small AI calls per run. You pay the provider directly with your own key. DeepSeek is the cheapest by far and works just as well for most projects.
@@ -374,7 +380,12 @@ export default async function SettingsPage({ searchParams }: Params) {
             <Field label="Model" name="llmPrimaryModel" value={rawSettings?.llmPrimaryModel ?? ""} placeholder="deepseek-chat  ·  gpt-4o-mini  ·  llama-3.3-70b-versatile" />
           </details>
         </Section>
+        </MaybeAdvanced>
 
+        <MaybeAdvanced
+          collapsed={isSkillTier}
+          summary="GitHub access — optional in skill mode (your AI tool reads your repo locally). Click to configure for hosted-tier project loading + handoff PRs."
+        >
         <Section title="GitHub access">
           <p style={settingsHelp}>
             Replen reads your project README + CLAUDE.md + recent commits via your GitHub PAT. Same token opens docs-improvement PRs into your repos when needed.
@@ -403,7 +414,12 @@ export default async function SettingsPage({ searchParams }: Params) {
             placeholder="github_pat_…"
           />
         </Section>
+        </MaybeAdvanced>
 
+        <MaybeAdvanced
+          collapsed={isSkillTier}
+          summary="Sensitive-project routing — only relevant if you use the hosted-tier secondary LLM slot."
+        >
         <details style={settingsAdvancedDetails}>
           <summary style={settingsSectionSummary}>
             Sensitive projects (separate provider slot)
@@ -430,6 +446,7 @@ export default async function SettingsPage({ searchParams }: Params) {
             )}
           </div>
         </details>
+        </MaybeAdvanced>
 
         <Section title="Real-time alerts (Slack / Discord)">
           <p style={settingsHelp}>
@@ -464,6 +481,10 @@ export default async function SettingsPage({ searchParams }: Params) {
           </label>
         </Section>
 
+        <MaybeAdvanced
+          collapsed={isSkillTier}
+          summary="LLM cost cap — only applies in hosted tier (your AI tool's subscription handles reasoning in skill mode)."
+        >
         <Section title="Costs">
           <div style={{ display: "flex", gap: 24, marginBottom: 12, flexWrap: "wrap" }}>
             <CostStat label="Last 7 days" value={`$${weekCostUsd.toFixed(2)}`} />
@@ -479,6 +500,7 @@ export default async function SettingsPage({ searchParams }: Params) {
             <span style={settingsHint}>Run pauses when 24h spend hits this. 0 = no cap.</span>
           </label>
         </Section>
+        </MaybeAdvanced>
 
         <details style={settingsAdvancedDetails}>
           <summary style={settingsSectionSummary}>Advanced</summary>
@@ -643,6 +665,31 @@ function mcpConfig(token: string): string {
 function mcpSetupCommand(token: string): string {
   const base = process.env.PUBLIC_BASE_URL ?? "http://localhost:3030";
   return `npx -y @replen/mcp setup --token=${token} --base=${base}`;
+}
+
+function MaybeAdvanced({
+  collapsed,
+  summary,
+  children,
+}: {
+  collapsed: boolean;
+  summary: string;
+  children: React.ReactNode;
+}) {
+  if (!collapsed) return <>{children}</>;
+  return (
+    <details style={{
+      padding: "10px 14px",
+      border: "1px dashed var(--line, #ccc4)",
+      borderRadius: 10,
+      background: "var(--surface-2, rgba(0,0,0,0.02))",
+    }}>
+      <summary style={{ cursor: "pointer", fontSize: 13, color: "rgba(0,0,0,0.6)", padding: "4px 0" }}>
+        {summary}
+      </summary>
+      <div style={{ marginTop: 10 }}>{children}</div>
+    </details>
+  );
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

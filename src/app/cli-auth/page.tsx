@@ -53,7 +53,8 @@ export default async function CliAuthPage({ searchParams }: Params) {
   const settings = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, user.id)).get();
   const hasGithub = !!(settings?.githubToken || settings?.githubWriteToken);
   const hasLlm = !!(settings?.llmPrimaryApiKey || settings?.deepseekApiKey || settings?.anthropicApiKey || settings?.llmSensitiveApiKey);
-  if (!hasGithub || !hasLlm) {
+  const subscriptionTier = settings?.subscriptionTier ?? "skill";
+  if (subscriptionTier === "hosted" && (!hasGithub || !hasLlm)) {
     const here = `/cli-auth?port=${port}&state=${state}`;
     return (
       <main style={pageStyle}>
