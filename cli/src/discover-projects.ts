@@ -1,18 +1,53 @@
-import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
+import { type Dirent, readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { execSync } from "node:child_process";
-import { homedir } from "node:os";
 import { join, basename } from "node:path";
 
 export type DiscoveredProject = {
   localPath: string;
   slug: string;
   name: string;
-  githubFullName: string;
+  githubFullName: string | null;
   tags: string[];
   primaryLanguage: string | null;
 };
 
-const SCAN_ROOTS = ["github", "code", "projects"];
+export type DiscoveryResult = {
+  projects: DiscoveredProject[];
+  nonGithubSkipped: number;
+  scannedRoots: string[];
+};
+
+const MAX_DEPTH = 4;
+
+const EXCLUDE_NAMES = new Set<string>([
+  "node_modules",
+  ".next",
+  "dist",
+  "build",
+  "target",
+  "vendor",
+  ".cache",
+  ".npm",
+  ".yarn",
+  ".pnpm-store",
+  ".turbo",
+  ".terraform",
+  ".venv",
+  "venv",
+  "__pycache__",
+  "Library",
+  "Applications",
+  "System",
+  "Pictures",
+  "Movies",
+  "Music",
+  "Downloads",
+  "Public",
+  "Desktop",
+  ".local",
+  ".config",
+  "snap",
+]);
 
 const DEP_TO_TAGS: Array<{ match: RegExp; tags: string[] }> = [
   { match: /^next$/, tags: ["next.js"] },
@@ -64,35 +99,97 @@ const DEP_TO_TAGS: Array<{ match: RegExp; tags: string[] }> = [
   { match: /^scikit-learn$/, tags: ["ml"] },
 ];
 
-export function discoverProjects(): DiscoveredProject[] {
-  const out: DiscoveredProject[] = [];
-  const home = homedir();
-  for (const root of SCAN_ROOTS) {
-    const rootPath = join(home, root);
-    if (!existsSync(rootPath)) continue;
-    let entries: string[];
-    try { entries = readdirSync(rootPath); } catch { continue; }
-    for (const dirName of entries) {
-      if (dirName.startsWith(".") || dirName === "node_modules") continue;
-      const localPath = join(rootPath, dirName);
-      try {
-        if (!statSync(localPath).isDirectory()) continue;
-        if (!existsSync(join(localPath, ".git"))) continue;
-      } catch { continue; }
+export function discoverProjects(roots: string[]): DiscoveryResult {
+  const seenPaths = new Set<string>();
+  const seenGithub = new Set<string>();
+  const projects: DiscoveredProject[] = [];
+  let nonGithubSkipped = 0;
+  const scannedRoots = Array.from(new Set(roots.filter(existsAndIsDir)));
 
-      const githubFullName = readGitRemote(localPath);
-      if (!githubFullName) continue;
+  for (const root of scannedRoots) {
+    for (const repoPath of walkForGitRepos(root, 0)) {
+      if (seenPaths.has(repoPath)) continue;
+      seenPaths.add(repoPath);
 
-      const { name, tags, primaryLanguage } = extractMetadata(localPath, dirName);
-      const slug = normaliseSlug(dirName);
-      out.push({ localPath, slug, name, githubFullName, tags, primaryLanguage });
+      const githubFullName = readGitRemote(repoPath);
+      const dirName = basename(repoPath);
+
+      if (!githubFullName) {
+        nonGithubSkipped++;
+        continue;
+      }
+      if (seenGithub.has(githubFullName)) continue;
+      seenGithub.add(githubFullName);
+
+      const { name, tags, primaryLanguage } = extractMetadata(repoPath, dirName);
+      projects.push({
+        localPath: repoPath,
+        slug: normaliseSlug(dirName),
+        name,
+        githubFullName,
+        tags,
+        primaryLanguage,
+      });
     }
   }
-  return out;
+
+  disambiguateSlugs(projects);
+
+  return { projects, nonGithubSkipped, scannedRoots };
 }
 
-function normaliseSlug(dirName: string): string {
-  return dirName
+function disambiguateSlugs(projects: DiscoveredProject[]): void {
+  const counts = new Map<string, number>();
+  for (const p of projects) counts.set(p.slug, (counts.get(p.slug) ?? 0) + 1);
+  const used = new Set<string>();
+  for (const p of projects) {
+    if ((counts.get(p.slug) ?? 0) <= 1 && !used.has(p.slug)) {
+      used.add(p.slug);
+      continue;
+    }
+    const owner = (p.githubFullName ?? "").split("/")[0] ?? "";
+    let candidate = normaliseSlug(`${p.slug}-${owner}`);
+    let n = 2;
+    while (used.has(candidate)) {
+      candidate = normaliseSlug(`${p.slug}-${owner}-${n++}`);
+    }
+    p.slug = candidate;
+    used.add(candidate);
+  }
+}
+
+function* walkForGitRepos(dir: string, depth: number): Generator<string> {
+  if (depth > MAX_DEPTH) return;
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  if (entries.some((e) => e.name === ".git" && (e.isDirectory() || e.isSymbolicLink()))) {
+    yield dir;
+    return;
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    if (entry.name.startsWith(".")) continue;
+    if (EXCLUDE_NAMES.has(entry.name)) continue;
+    yield* walkForGitRepos(join(dir, entry.name), depth + 1);
+  }
+}
+
+function existsAndIsDir(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function normaliseSlug(name: string): string {
+  return name
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, "-")
     .replace(/^-+|-+$/g, "")

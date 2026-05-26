@@ -204,6 +204,11 @@ export function hasAnthropicKey(): boolean {
     ?? readRunOrEnv("anthropicApiKey", "ANTHROPIC_API_KEY"));
 }
 
+export function hasPrimaryKey(): boolean {
+  return !!(readRunOrEnv("llmPrimaryApiKey", "LLM_PRIMARY_API_KEY", "DEEPSEEK_API_KEY")
+    ?? readRunOrEnv("deepseekApiKey", "DEEPSEEK_API_KEY"));
+}
+
 async function deepseekCompletion(req: ChatRequest, opts: { timeoutMs?: number; retries?: number }): Promise<ChatResponse> {
   const apiKey = pickApiKey("primary");
   const timeoutMs = opts.timeoutMs ?? 90_000;

@@ -6,7 +6,7 @@ import { discoverProjectsForUser, parseShapeJson, upsertProjects } from "../proj
 import { sendDigestEmail } from "../email/send";
 import { sendHighRelevanceWebhook } from "../email/webhook";
 import { resolveUserConfig, type UserConfig } from "./user-config";
-import { beginUsageTracking, endUsageTracking, LlmQuotaError } from "../analyzer/llm";
+import { beginUsageTracking, endUsageTracking, hasPrimaryKey, LlmQuotaError } from "../analyzer/llm";
 import { generateProjectSummary, needsRegeneration, PROMPT_VERSION, type ProjectSummary } from "../projects/summarize";
 import { assessDocSparsity } from "../projects/self-improvement";
 import {
@@ -292,6 +292,15 @@ async function loadProjectsForUser(runId: number, userId: number, cfg: UserConfi
 }
 
 async function refreshStaleProjectSummaries(runId: number, userId: number): Promise<void> {
+  if (!hasPrimaryKey()) {
+    void recordEvent(
+      runId,
+      userId,
+      "scan",
+      "Stage 1 (project summaries) skipped: no LLM_PRIMARY_API_KEY configured. Active scouting will be disabled; discovered-pool matches only. Set LLM_PRIMARY_API_KEY to enable.",
+    );
+    return;
+  }
   const projects = await db
     .select()
     .from(schema.projectProfiles)
@@ -356,6 +365,9 @@ async function refreshStaleProjectSummaries(runId: number, userId: number): Prom
 }
 
 async function refreshStaleSearchVectors(runId: number, userId: number): Promise<void> {
+  if (!hasPrimaryKey()) {
+    return;
+  }
   const projects = await db
     .select()
     .from(schema.projectProfiles)
@@ -418,6 +430,9 @@ async function refreshStaleSearchVectors(runId: number, userId: number): Promise
 async function refreshStaleActivity(runId: number, userId: number, cfg: UserConfig): Promise<void> {
   if (!cfg.githubToken) {
     void recordEvent(runId, userId, "scan", "Activity refresh skipped: no GitHub PAT on /settings");
+    return;
+  }
+  if (!hasPrimaryKey()) {
     return;
   }
   const projects = await db

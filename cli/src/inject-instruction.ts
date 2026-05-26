@@ -1,5 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -44,28 +43,10 @@ export type InjectOutcome = {
   declined: boolean;
 };
 
-const SCAN_ROOTS = ["github", "code", "projects"];
-
-function discoverRepos(): string[] {
-  const out: string[] = [];
-  const home = homedir();
-  for (const root of SCAN_ROOTS) {
-    const rootPath = join(home, root);
-    if (!existsSync(rootPath)) continue;
-    let entries: string[];
-    try { entries = readdirSync(rootPath); } catch { continue; }
-    for (const name of entries) {
-      if (name.startsWith(".") || name === "node_modules") continue;
-      const path = join(rootPath, name);
-      try {
-        if (!statSync(path).isDirectory()) continue;
-        if (!existsSync(join(path, ".git"))) continue;
-        out.push(path);
-      } catch {
-      }
-    }
-  }
-  return out;
+async function discoverRepos(explicitRoots: string[]): Promise<string[]> {
+  const { previewDiscovery } = await import("./sync-projects.js");
+  const result = await previewDiscovery(explicitRoots);
+  return result.projects.map((p) => p.localPath);
 }
 
 type FileAction = "created" | "appended" | "alreadyCurrent" | "versionUpdated";
@@ -176,8 +157,8 @@ async function promptYes(question: string): Promise<boolean> {
   });
 }
 
-export async function injectInstructions(opts: { yes?: boolean } = {}): Promise<InjectOutcome> {
-  const repos = discoverRepos();
+export async function injectInstructions(opts: { yes?: boolean; explicitRoots?: string[] } = {}): Promise<InjectOutcome> {
+  const repos = await discoverRepos(opts.explicitRoots ?? []);
   const outcome: InjectOutcome = {
     scanned: repos.length,
     created: 0,
@@ -188,11 +169,11 @@ export async function injectInstructions(opts: { yes?: boolean } = {}): Promise<
     declined: false,
   };
   if (repos.length === 0) {
-    console.log("  · no git repos found under ~/github/, ~/code/, or ~/projects/ — skipping CLAUDE.md inject");
+    console.log("  · no git repos with GitHub remotes found — skipping CLAUDE.md inject. Pass --root <path> if your code lives somewhere non-conventional.");
     return outcome;
   }
   if (!opts.yes) {
-    console.log(`\n  Found ${repos.length} git repo(s) under ~/github/, ~/code/, ~/projects/.`);
+    console.log(`\n  Found ${repos.length} git repo(s) with GitHub remotes.`);
     console.log(`  Append a "## Replen integration" section to each CLAUDE.md so Claude Code`);
     console.log(`  surfaces today's matches at session start. Idempotent; edit freely above`);
     console.log(`  the section. First 3:`);

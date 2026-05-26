@@ -9,6 +9,7 @@ export type Config = {
   token: string;
   base: string;
   savedAt: string;
+  projectRoots?: string[];
 };
 
 export async function readConfig(): Promise<Config | null> {
