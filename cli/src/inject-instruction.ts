@@ -53,7 +53,12 @@ type FileAction = "created" | "appended" | "alreadyCurrent" | "versionUpdated";
 
 function applyToClaudeMd(claudeMdPath: string): FileAction {
   if (!existsSync(claudeMdPath)) {
-    const header = `# CLAUDE.md\n\n<!-- This file is read by Claude Code at session start to understand the project. Edit freely above this marker — the Replen integration section below is auto-managed. -->\n\n`;
+    const fileName = basename(claudeMdPath);
+    const hostHint =
+      fileName === "GEMINI.md" ? "Gemini CLI" :
+      fileName === "AGENTS.md" ? "Codex / agent hosts" :
+      "Claude Code";
+    const header = `# ${fileName}\n\n<!-- This file is read by ${hostHint} at session start to understand the project. Edit freely above this marker — the Replen integration section below is auto-managed. -->\n\n`;
     writeFileSync(claudeMdPath, header + SECTION_HEADER + "\n\n" + SECTION_BODY);
     return "created";
   }
@@ -188,7 +193,7 @@ export async function injectInstructions(opts: { yes?: boolean; explicitRoots?: 
   }
 
   for (const path of repos) {
-    for (const fileName of ["CLAUDE.md", "AGENTS.md"] as const) {
+    for (const fileName of ["CLAUDE.md", "AGENTS.md", "GEMINI.md"] as const) {
       const filePath = join(path, fileName);
       try {
         const action = applyToClaudeMd(filePath);
