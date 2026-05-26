@@ -1,6 +1,6 @@
 import { db, schema } from "../db/client";
 import { and, eq, gte, sql } from "drizzle-orm";
-import { runFetchers } from "../fetchers";
+import { runDiscoveredFetchers, runScoutedFetchers } from "../fetchers";
 import { runAnalysis } from "../analyzer/pipeline";
 import { discoverProjectsForUser, parseShapeJson, upsertProjects } from "../projects/loader";
 import { sendDigestEmail } from "../email/send";
@@ -136,6 +136,11 @@ async function executePipeline(
     await loadProjectsForUser(runId, userId, cfg).catch((e) =>
       console.warn(`[pipeline] user=${userId} project load failed:`, e),
     );
+    void recordEvent(runId, userId, "fetch_start", "Pulling candidates from your sources…");
+    const discovered = await runDiscoveredFetchers(userId, cfg);
+    candidatesFound = discovered.inserted;
+    void recordEvent(runId, userId, "fetch_done", `Discovered pool: ${discovered.inserted} new candidate(s) (${discovered.total} seen)`);
+
     await refreshStaleProjectSummaries(runId, userId).catch((e) =>
       console.warn(`[pipeline] user=${userId} summary refresh failed:`, e),
     );
@@ -145,10 +150,12 @@ async function executePipeline(
     await refreshStaleActivity(runId, userId, cfg).catch((e) =>
       console.warn(`[pipeline] user=${userId} activity refresh failed:`, e),
     );
-    void recordEvent(runId, userId, "fetch_start", "Fetching candidates from your sources…");
-    const fetched = await runFetchers(userId, cfg);
-    candidatesFound = fetched.inserted;
-    void recordEvent(runId, userId, "fetch_done", `Fetched ${fetched.inserted} new candidates (${fetched.total} total seen)`);
+
+    const scouted = await runScoutedFetchers(userId, cfg);
+    candidatesFound += scouted.inserted;
+    if (scouted.inserted > 0 || scouted.total > 0) {
+      void recordEvent(runId, userId, "fetch_done", `Scouted pool: ${scouted.inserted} new candidate(s) (${scouted.total} seen)`);
+    }
 
     if ((settings?.subscriptionTier ?? "skill") === "skill") {
       void recordEvent(

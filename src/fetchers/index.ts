@@ -14,9 +14,35 @@ import type { Fetcher } from "./types";
 import type { UserConfig } from "../scheduler/user-config";
 import { withRunConfig } from "../analyzer/run-context";
 
-const FETCHERS: Fetcher[] = [hnFetcher, redditFetcher, ghTrendingFetcher, ossinsightTrendingFetcher, ghSearchFetcher, ghSearchRecentFetcher, ghTargetedSearchFetcher, historicalSearchFetcher, threadsFetcher, tiktokFetcher];
+const DISCOVERED_FETCHERS: Fetcher[] = [
+  hnFetcher,
+  redditFetcher,
+  ghTrendingFetcher,
+  ossinsightTrendingFetcher,
+  ghSearchFetcher,
+  ghSearchRecentFetcher,
+  historicalSearchFetcher,
+  threadsFetcher,
+  tiktokFetcher,
+];
+
+const SCOUTED_FETCHERS: Fetcher[] = [ghTargetedSearchFetcher];
+
+const FETCHERS: Fetcher[] = [...DISCOVERED_FETCHERS, ...SCOUTED_FETCHERS];
 
 export async function runFetchers(userId: number, cfg: UserConfig): Promise<{ inserted: number; total: number }> {
+  return runWithConfig(userId, cfg, FETCHERS);
+}
+
+export async function runDiscoveredFetchers(userId: number, cfg: UserConfig): Promise<{ inserted: number; total: number }> {
+  return runWithConfig(userId, cfg, DISCOVERED_FETCHERS);
+}
+
+export async function runScoutedFetchers(userId: number, cfg: UserConfig): Promise<{ inserted: number; total: number }> {
+  return runWithConfig(userId, cfg, SCOUTED_FETCHERS);
+}
+
+function runWithConfig(userId: number, cfg: UserConfig, fetchers: Fetcher[]): Promise<{ inserted: number; total: number }> {
   return withRunConfig(
     {
       llmPrimaryApiKey: cfg.llmPrimaryApiKey,
@@ -28,16 +54,16 @@ export async function runFetchers(userId: number, cfg: UserConfig): Promise<{ in
       threadsHandles: cfg.threadsHandles,
       tiktokHandles: cfg.tiktokHandles,
     },
-    () => runFetchersInner(userId, cfg)
+    () => runFetchersInner(userId, cfg, fetchers)
   );
 }
 
-async function runFetchersInner(userId: number, cfg: UserConfig): Promise<{ inserted: number; total: number }> {
+async function runFetchersInner(userId: number, cfg: UserConfig, fetchers: Fetcher[]): Promise<{ inserted: number; total: number }> {
   const now = new Date();
   const ctx = { detectedLanguages: cfg.detectedLanguages ?? null, userId };
 
   const results = await Promise.all(
-    FETCHERS.map(async (f) => {
+    fetchers.map(async (f) => {
       try {
         const items = await f.run(ctx);
         console.log(`[fetch] user=${userId} ${f.name}: ${items.length} items`);

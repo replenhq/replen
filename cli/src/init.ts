@@ -150,6 +150,9 @@ export async function runInit(): Promise<void> {
   const { syncDiscoveredProjects } = await import("./sync-projects.js");
   await syncDiscoveredProjects({ token: exchange.token, base: exchange.base });
 
+  const { runFirstIngest } = await import("./first-ingest.js");
+  await runFirstIngest({ token: exchange.token, base: exchange.base, savedAt: "" });
+
   console.log("");
   console.log("  All set. Restart Claude Code and try:");
   console.log("    /replen-match       → triage today's candidates against this repo,");
