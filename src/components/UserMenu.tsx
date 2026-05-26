@@ -46,20 +46,9 @@ export function UserMenu({ email, isAdmin, demoMode }: { email: string; isAdmin:
           <a className="dropdown-item" href={`${navPrefix}/settings`} role="menuitem">
             <Icon name="settings" size={16} /> Settings
           </a>
-          <a className="dropdown-item" href={`${navPrefix}/projects`} role="menuitem">
-            <Icon name="folder" size={16} /> Projects
+          <a className="dropdown-item" href={`${navPrefix}/starred`} role="menuitem">
+            <Icon name="star-fill" size={16} /> Starred
           </a>
-          <a className="dropdown-item" href={`${navPrefix}/sources`} role="menuitem">
-            <Icon name="database" size={16} /> Sources
-          </a>
-          <a className="dropdown-item" href={`${navPrefix}/runs`} role="menuitem">
-            <Icon name="activity" size={16} /> Activity
-          </a>
-          {isAdmin && (
-            <a className="dropdown-item" href="/admin" role="menuitem">
-              <Icon name="shield" size={16} /> Admin
-            </a>
-          )}
           <hr className="dropdown-divider" />
           {demoMode ? (
             <a className="dropdown-item" href="/" role="menuitem" style={{ color: "var(--amber)", fontWeight: 600 }}>

@@ -226,6 +226,28 @@ export const userMatchState = sqliteTable(
   })
 );
 
+export const triageEvents = sqliteTable(
+  "triage_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    repoId: integer("repo_id").notNull().references(() => repos.id, { onDelete: "cascade" }),
+    projectId: integer("project_id").references(() => projectProfiles.id, { onDelete: "set null" }),
+    verdict: text("verdict").notNull(),
+    score: integer("score"),
+    effortBand: text("effort_band"),
+    oneLine: text("one_line"),
+    writeup: text("writeup"),
+    sessionId: text("session_id"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxUserCreated: index("idx_triage_events_user_created").on(t.userId, t.createdAt),
+    idxUserRepo: index("idx_triage_events_user_repo").on(t.userId, t.repoId),
+    idxSession: index("idx_triage_events_session").on(t.userId, t.sessionId),
+  })
+);
+
 export const matches = sqliteTable(
   "matches",
   {
