@@ -208,7 +208,7 @@ function readGitRemote(repoPath: string): string | null {
   } catch {
     return null;
   }
-  const m = url.match(/github\.com[:/]([^/]+)\/([^/?#]+?)(?:\.git)?$/i);
+  const m = url.match(/(?:github\.com|github-[a-z0-9_-]+)[:/]([^/]+)\/([^/?#]+?)(?:\.git)?$/i);
   if (!m) return null;
   return `${m[1]}/${m[2]}`;
 }

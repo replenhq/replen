@@ -7,6 +7,11 @@ import { sendDigestEmail } from "../email/send";
 import { sendHighRelevanceWebhook } from "../email/webhook";
 import { resolveUserConfig, type UserConfig } from "./user-config";
 import { beginUsageTracking, endUsageTracking, hasPrimaryKey, LlmQuotaError } from "../analyzer/llm";
+import { embed, projectEmbeddingText, serialiseEmbedding } from "../lib/embeddings";
+import { createHash } from "node:crypto";
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
 import { generateProjectSummary, needsRegeneration, PROMPT_VERSION, type ProjectSummary } from "../projects/summarize";
 import { assessDocSparsity } from "../projects/self-improvement";
 import {
@@ -149,6 +154,10 @@ async function executePipeline(
     );
     await refreshStaleActivity(runId, userId, cfg).catch((e) =>
       console.warn(`[pipeline] user=${userId} activity refresh failed:`, e),
+    );
+
+    await refreshStaleProjectEmbeddings(runId, userId).catch((e) =>
+      console.warn(`[pipeline] user=${userId} project embeddings failed:`, e),
     );
 
     const scouted = await runScoutedFetchers(userId, cfg);
@@ -431,6 +440,70 @@ async function refreshStaleSearchVectors(runId: number, userId: number): Promise
   );
   if (regenerated > 0) {
     void recordEvent(runId, userId, "scan", `Search vectors refreshed for ${regenerated} project(s)`);
+  }
+}
+
+async function refreshStaleProjectEmbeddings(runId: number, userId: number): Promise<void> {
+  const projects = await db
+    .select()
+    .from(schema.projectProfiles)
+    .where(and(
+      eq(schema.projectProfiles.userId, userId),
+      eq(schema.projectProfiles.active, true),
+      eq(schema.projectProfiles.included, true),
+    ));
+  if (projects.length === 0) return;
+
+  let regenerated = 0;
+  let skippedNoSummary = 0;
+  for (const p of projects) {
+    let summary: ProjectSummary | null = null;
+    if (p.summaryJson) {
+      try { summary = JSON.parse(p.summaryJson) as ProjectSummary; } catch { }
+    }
+    let tags: string[] = [];
+    if (p.tags) {
+      try {
+        const arr = JSON.parse(p.tags);
+        if (Array.isArray(arr)) tags = arr.filter((t): t is string => typeof t === "string");
+      } catch { }
+    }
+    if (!summary && tags.length === 0 && !p.name) {
+      skippedNoSummary++;
+      continue;
+    }
+
+    const text = projectEmbeddingText({
+      name: p.name ?? null,
+      oneLiner: summary?.purpose ?? null,
+      niche: summary?.keyCapabilities?.join(", ") ?? null,
+      outcomeGoals: summary?.outcomeGoals?.map((g) => g.statement) ?? null,
+      tags,
+      primaryLanguage: null,
+    });
+    if (!text) continue;
+
+    const contentHash = sha256Hex(text);
+    if (p.embeddingContentHash === contentHash && p.embedding) continue;
+
+    const result = await embed(text);
+    if (!result) continue;
+    await db
+      .update(schema.projectProfiles)
+      .set({
+        embedding: serialiseEmbedding(result.vector),
+        embeddingContentHash: contentHash,
+        embeddingGeneratedAt: result.generatedAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.projectProfiles.id, p.id));
+    regenerated++;
+  }
+  if (regenerated > 0) {
+    void recordEvent(runId, userId, "scan", `Project embeddings refreshed for ${regenerated} project(s)`);
+  }
+  if (skippedNoSummary > 0) {
+    void recordEvent(runId, userId, "scan", `Project embeddings skipped for ${skippedNoSummary} project(s) (no summary or tags yet)`);
   }
 }
 

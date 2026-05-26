@@ -1,0 +1,178 @@
+import { createHash } from "node:crypto";
+
+const MODEL = "text-embedding-3-small";
+const DIMS = 1536;
+const ENDPOINT = "https://api.openai.com/v1/embeddings";
+const TIMEOUT_MS = 30_000;
+const MAX_INPUT_LENGTH = 8000;
+
+export type EmbeddingResult = {
+  vector: number[];
+  contentHash: string;
+  model: string;
+  generatedAt: Date;
+};
+
+export async function embed(text: string): Promise<EmbeddingResult | null> {
+  const apiKey = process.env.OPENAI_API_KEY ?? process.env.OPENAI_EMBEDDING_KEY;
+  if (!apiKey) {
+    console.warn("[embeddings] OPENAI_API_KEY not set; embedding skipped");
+    return null;
+  }
+  const trimmed = truncateToLimit(text);
+  if (!trimmed) return null;
+
+  const contentHash = sha256(trimmed);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ model: MODEL, input: trimmed }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      console.warn(`[embeddings] HTTP ${res.status}: ${body.slice(0, 200)}`);
+      return null;
+    }
+    const json = (await res.json()) as { data?: Array<{ embedding?: number[] }> };
+    const vector = json.data?.[0]?.embedding;
+    if (!Array.isArray(vector) || vector.length !== DIMS) {
+      console.warn(`[embeddings] unexpected response shape; length=${vector?.length}`);
+      return null;
+    }
+    return { vector, contentHash, model: MODEL, generatedAt: new Date() };
+  } catch (e) {
+    console.warn(`[embeddings] request failed:`, (e as Error).message);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function embedBatch(texts: string[]): Promise<Array<EmbeddingResult | null>> {
+  if (texts.length === 0) return [];
+  const apiKey = process.env.OPENAI_API_KEY ?? process.env.OPENAI_EMBEDDING_KEY;
+  if (!apiKey) {
+    console.warn("[embeddings] OPENAI_API_KEY not set; batch embedding skipped");
+    return texts.map(() => null);
+  }
+  const trimmed = texts.map(truncateToLimit);
+  const hashes = trimmed.map((t) => (t ? sha256(t) : ""));
+  const safeInputs = trimmed.map((t) => t || "_");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ model: MODEL, input: safeInputs }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      console.warn(`[embeddings] batch HTTP ${res.status}: ${body.slice(0, 200)}`);
+      return texts.map(() => null);
+    }
+    const json = (await res.json()) as { data?: Array<{ embedding?: number[]; index?: number }> };
+    const data = json.data ?? [];
+    const out: Array<EmbeddingResult | null> = trimmed.map(() => null);
+    const now = new Date();
+    for (const item of data) {
+      const idx = typeof item.index === "number" ? item.index : -1;
+      if (idx < 0 || idx >= out.length) continue;
+      if (!trimmed[idx]) continue;
+      const v = item.embedding;
+      if (!Array.isArray(v) || v.length !== DIMS) continue;
+      out[idx] = { vector: v, contentHash: hashes[idx], model: MODEL, generatedAt: now };
+    }
+    return out;
+  } catch (e) {
+    console.warn(`[embeddings] batch request failed:`, (e as Error).message);
+    return texts.map(() => null);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function cosineSimilarity(a: number[], b: number[]): number {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return NaN;
+  let dot = 0;
+  for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
+  return dot;
+}
+
+export function parseStoredEmbedding(raw: string | null | undefined): number[] | null {
+  if (!raw) return null;
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr) || arr.length !== DIMS) return null;
+    if (!arr.every((n) => typeof n === "number")) return null;
+    return arr;
+  } catch {
+    return null;
+  }
+}
+
+export function serialiseEmbedding(vector: number[]): string {
+  return JSON.stringify(vector);
+}
+
+export function candidateEmbeddingText(input: {
+  title?: string | null;
+  description?: string | null;
+  topics?: string[] | null;
+  repoShape?: string | null;
+  primaryLanguage?: string | null;
+}): string {
+  const parts: string[] = [];
+  if (input.title) parts.push(input.title.trim());
+  if (input.description) parts.push(input.description.trim());
+  if (input.topics && input.topics.length > 0) {
+    parts.push(`Topics: ${input.topics.join(", ")}`);
+  }
+  if (input.primaryLanguage) parts.push(`Language: ${input.primaryLanguage}`);
+  if (input.repoShape) parts.push(`Kind: ${input.repoShape}`);
+  return parts.join(". ");
+}
+
+export function projectEmbeddingText(input: {
+  name?: string | null;
+  oneLiner?: string | null;
+  niche?: string | null;
+  outcomeGoals?: string[] | null;
+  tags?: string[] | null;
+  primaryLanguage?: string | null;
+}): string {
+  const parts: string[] = [];
+  if (input.name) parts.push(`Project: ${input.name.trim()}`);
+  if (input.oneLiner) parts.push(input.oneLiner.trim());
+  if (input.niche) parts.push(`Domain: ${input.niche.trim()}`);
+  if (input.outcomeGoals && input.outcomeGoals.length > 0) {
+    parts.push(`Outcome goals: ${input.outcomeGoals.join("; ")}`);
+  }
+  if (input.tags && input.tags.length > 0) {
+    parts.push(`Stack: ${input.tags.join(", ")}`);
+  }
+  if (input.primaryLanguage) parts.push(`Primary language: ${input.primaryLanguage}`);
+  return parts.join(". ");
+}
+
+function truncateToLimit(text: string): string {
+  if (!text) return "";
+  if (text.length <= MAX_INPUT_LENGTH) return text;
+  return text.slice(0, MAX_INPUT_LENGTH);
+}
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}

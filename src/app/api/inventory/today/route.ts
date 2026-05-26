@@ -4,6 +4,7 @@ import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { authenticate, corsHeaders } from "../../mcp/_auth";
 import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
+import { cosineSimilarity, parseStoredEmbedding } from "@/lib/embeddings";
 
 export async function GET(req: Request) {
   const auth = await authenticate(req);
@@ -122,19 +123,31 @@ export async function GET(req: Request) {
   }
   const afterEligibility = eligible.length;
 
-  const filtered: Array<CandidateRow & { whyShortlisted: string }> = [];
+  const projectEmbedding = scopedProject
+    ? parseStoredEmbedding(scopedProject.embedding ?? null)
+    : null;
+
+  type ScoredRow = CandidateRow & {
+    whyShortlisted: string;
+    relevance: number;
+    cosine: number | null;
+  };
+  const filtered: ScoredRow[] = [];
   for (const c of eligible) {
     const reasons: string[] = [];
+    let relevance = 0;
+    let topicHits: string[] = [];
+    let langHit = false;
+
     if (filterMode === "zero-knowledge") {
       reasons.push("zero-knowledge mode: no per-user filter applied");
     } else if (filterMode === "tags" || filterMode === "fingerprint") {
-      let topicHits: string[] = [];
       try {
         const candTopics: string[] = c.topics ? JSON.parse(c.topics) : [];
         topicHits = candTopics.map((t) => t.toLowerCase()).filter((t) => userTagSet.has(t));
       } catch {
       }
-      const langHit = c.primaryLanguage && userTagSet.has(c.primaryLanguage.toLowerCase());
+      langHit = !!(c.primaryLanguage && userTagSet.has(c.primaryLanguage.toLowerCase()));
       if (userTagSet.size === 0) {
         reasons.push("no project tags configured; showing unfiltered");
       } else if (topicHits.length === 0 && !langHit) {
@@ -142,10 +155,37 @@ export async function GET(req: Request) {
       } else {
         if (langHit) reasons.push(`language match: ${c.primaryLanguage}`);
         if (topicHits.length > 0) reasons.push(`topic overlap: ${topicHits.slice(0, 3).join(", ")}`);
+        relevance = topicHits.length * 10 + (langHit ? 1 : 0);
       }
     }
-    filtered.push({ ...c, whyShortlisted: reasons.join("; ") || "candidate eligible" });
+
+    let cosine: number | null = null;
+    if (projectEmbedding) {
+      const candEmbedding = parseStoredEmbedding(c.embedding ?? null);
+      if (candEmbedding) {
+        const sim = cosineSimilarity(projectEmbedding, candEmbedding);
+        if (Number.isFinite(sim)) {
+          cosine = sim;
+          reasons.push(`semantic similarity: ${(sim * 100).toFixed(0)}%`);
+        }
+      }
+    }
+
+    filtered.push({
+      ...c,
+      whyShortlisted: reasons.join("; ") || "candidate eligible",
+      relevance,
+      cosine,
+    });
   }
+
+  filtered.sort((a, b) => {
+    if (a.cosine !== null && b.cosine !== null) return b.cosine - a.cosine;
+    if (a.cosine !== null) return -1;
+    if (b.cosine !== null) return 1;
+    if (b.relevance !== a.relevance) return b.relevance - a.relevance;
+    return 0;
+  });
   const afterFilter = filtered.length;
 
   const repoIds = [...new Set(filtered.map((c) => c.githubUrl ? null : null).filter(Boolean))];
@@ -156,7 +196,7 @@ export async function GET(req: Request) {
       const on = c.githubUrl ? extractOwnerName(c.githubUrl) : null;
       return on ? { ...c, owner: on.owner, name: on.name } : null;
     })
-    .filter((x): x is (CandidateRow & { whyShortlisted: string; owner: string; name: string }) => x !== null);
+    .filter((x): x is (typeof filtered[number] & { owner: string; name: string }) => x !== null);
 
   const repoLookups = await Promise.all(
     ownerNamePairs.map(async (c) => {

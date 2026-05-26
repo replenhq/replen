@@ -43,7 +43,7 @@ export async function syncDiscoveredProjects({
     return { discovered: 0, created: 0, updated: 0 };
   }
 
-  if (prompted || source === "flag" || source === "env") {
+  if (prompted) {
     await persistRoots(result.scannedRoots);
   }
 

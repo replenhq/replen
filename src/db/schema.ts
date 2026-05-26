@@ -116,6 +116,9 @@ export const candidates = sqliteTable(
     primaryLanguage: text("primary_language"),
     topics: text("topics"),
     repoShape: text("repo_shape"),
+    embedding: text("embedding"),
+    embeddingContentHash: text("embedding_content_hash"),
+    embeddingGeneratedAt: integer("embedding_generated_at", { mode: "timestamp" }),
   },
   (t) => ({
     uniqSourceItem: uniqueIndex("uniq_source_item_user").on(t.userId, t.source, t.sourceItemId),
@@ -198,6 +201,9 @@ export const projectProfiles = sqliteTable(
     githubFullName: text("github_full_name"),
     tags: text("tags"),
     fingerprintHash: text("fingerprint_hash"),
+    embedding: text("embedding"),
+    embeddingContentHash: text("embedding_content_hash"),
+    embeddingGeneratedAt: integer("embedding_generated_at", { mode: "timestamp" }),
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
   (t) => ({
