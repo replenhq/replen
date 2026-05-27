@@ -244,6 +244,17 @@ export async function runCheckNew(argv: string[]): Promise<void> {
     if (!hookMode) {
       const scope = r.scopedTo ? ` for ${r.scopedTo}` : "";
       console.log(`No new actionable matches${scope} since you last engaged.`);
+      return;
+    }
+    const cwdRepo = await detectCwdRepo();
+    if (!cwdRepo) return;
+    try {
+      const inv = await fetchInventoryStatus(cfg, cwdRepo);
+      if (inv && inv.count > 0) {
+        const top = inv.topRepo ? ` Top: ${inv.topRepo}${inv.topSimilarity ? ` (~${inv.topSimilarity}% match)` : ""}.` : "";
+        console.log(`Replen has ${inv.count} candidate${inv.count === 1 ? "" : "s"} queued for ${cwdRepo}.${top} Run /replen-match for full triage.`);
+      }
+    } catch {
     }
     return;
   }
@@ -408,4 +419,60 @@ function handleApiError(e: unknown): void {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+async function detectCwdRepo(): Promise<string | null> {
+  try {
+    const { execSync } = await import("node:child_process");
+    const url = execSync("git remote get-url origin", {
+      stdio: ["ignore", "pipe", "ignore"],
+      encoding: "utf8",
+      timeout: 1500,
+    }).trim();
+    const m = url.match(/(?:github\.com|github-[a-z0-9_-]+)[:/]([^/]+)\/([^/?#]+?)(?:\.git)?$/i);
+    if (!m) return null;
+    return `${m[1]}/${m[2]}`;
+  } catch {
+    return null;
+  }
+}
+
+type InventoryHookStatus = {
+  count: number;
+  topRepo: string | null;
+  topSimilarity: number | null;
+};
+async function fetchInventoryStatus(
+  cfg: { token: string; base: string },
+  repo: string,
+): Promise<InventoryHookStatus | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3000);
+  try {
+    const url = new URL(cfg.base + "/api/inventory/today");
+    url.searchParams.set("repo", repo);
+    url.searchParams.set("limit", "5");
+    url.searchParams.set("days", "14");
+    const res = await fetch(url, {
+      headers: { "x-digest-token": cfg.token, accept: "application/json" },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      candidates?: Array<{ repo?: string; whyShortlisted?: string }>;
+    };
+    const cands = data.candidates ?? [];
+    if (cands.length === 0) return null;
+    const top = cands[0];
+    const simMatch = top.whyShortlisted?.match(/semantic similarity:\s*(\d+)%/);
+    return {
+      count: cands.length,
+      topRepo: top.repo ?? null,
+      topSimilarity: simMatch ? Number(simMatch[1]) : null,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }

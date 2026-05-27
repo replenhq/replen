@@ -238,6 +238,15 @@ export async function GET(req: Request) {
       projectMatch: scopedProject?.slug ?? null,
     }));
 
+  let displayText: string | null = null;
+  if (candidatesOut.length > 0 && scopedProject) {
+    const top = candidatesOut[0];
+    const simMatch = top.whyShortlisted.match(/semantic similarity:\s*(\d+)%/);
+    const simStr = simMatch ? ` (~${simMatch[1]}% match)` : "";
+    const topDesc = top.description ? ` — ${top.description.slice(0, 80).replace(/\.$/, "")}` : "";
+    displayText = `By the way — ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo. Top: \`${top.repo}\`${simStr}${topDesc}. Want me to triage them?`;
+  }
+
   return NextResponse.json(
     {
       filterMode,
@@ -247,6 +256,7 @@ export async function GET(req: Request) {
       afterEligibility,
       afterFilter,
       returned: candidatesOut.length,
+      displayText,
       candidates: candidatesOut,
     },
     { headers: corsHeaders },
