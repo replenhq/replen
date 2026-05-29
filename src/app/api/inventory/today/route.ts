@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db, schema } from "@/db/client";
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { authenticate, corsHeaders } from "../../mcp/_auth";
 import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
@@ -30,7 +30,7 @@ export async function GET(req: Request) {
         sql`LOWER(${schema.projectProfiles.githubFullName}) = ${repoFilter}`,
       ))
       .get();
-    if (p) {
+    if (p && p.active && p.included) {
       scopedProjectId = p.id;
       scopedProject = p;
     } else {
@@ -43,7 +43,10 @@ export async function GET(req: Request) {
           afterEligibility: 0,
           afterFilter: 0,
           candidates: [],
-          note: "repo not in your project list; pass repo='' for the global firehose",
+          displayText: null,
+          note: p
+            ? "project is excluded from matching on /projects; pass repo='' for the global firehose"
+            : "repo not in your project list; pass repo='' for the global firehose",
         },
         { headers: corsHeaders },
       );
@@ -89,14 +92,29 @@ export async function GET(req: Request) {
 
   const totalConsidered = cands.length;
 
+  const COOLOFF_HOURS = Math.max(0, parseInt(process.env.REPLEN_RESURFACE_COOLOFF_HOURS ?? "48", 10) || 48);
+  const MAX_SURFACES = Math.max(1, parseInt(process.env.REPLEN_RESURFACE_MAX ?? "3", 10) || 3);
+  const cooloffSince = new Date(Date.now() - COOLOFF_HOURS * 3600 * 1000);
+
   const stateRows = await db
-    .select({ repoId: schema.userMatchState.repoId })
+    .select({
+      repoId: schema.userMatchState.repoId,
+      status: schema.userMatchState.status,
+      surfacedAt: schema.userMatchState.surfacedAt,
+      surfacedCount: schema.userMatchState.surfacedCount,
+    })
     .from(schema.userMatchState)
-    .where(and(
-      eq(schema.userMatchState.userId, auth.userId),
-      inArray(schema.userMatchState.status, ["starred", "hidden", "handed_off"]),
-    ));
-  const excludedRepoIds = new Set(stateRows.map((r) => r.repoId));
+    .where(eq(schema.userMatchState.userId, auth.userId));
+  const excludedRepoIds = new Set<number>();
+  for (const r of stateRows) {
+    if (r.status === "starred" || r.status === "hidden" || r.status === "handed_off") {
+      excludedRepoIds.add(r.repoId);
+    } else if (r.status === "surfaced") {
+      const tooMany = r.surfacedCount >= MAX_SURFACES;
+      const tooRecent = r.surfacedAt != null && r.surfacedAt > cooloffSince;
+      if (tooMany || tooRecent) excludedRepoIds.add(r.repoId);
+    }
+  }
 
   const eligibilityCtx = {
     detectedLanguages: auth.settings.detectedLanguages ?? null,

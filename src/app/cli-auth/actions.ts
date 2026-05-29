@@ -51,7 +51,7 @@ export async function authorizeCli(port: number, state: string): Promise<Authori
     });
   }
 
-  const base = process.env.PUBLIC_BASE_URL || "https://app.replen.dev";
+  const base = process.env.CLI_PUBLIC_BASE_URL || "https://app.replen.dev";
   const code = issueCliAuthCode(u.id, token, base, state);
   const cb = new URL(`http://127.0.0.1:${port}/callback`);
   cb.searchParams.set("code", code);

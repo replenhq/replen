@@ -221,6 +221,7 @@ export const userMatchState = sqliteTable(
     projectId: integer("project_id").references(() => projectProfiles.id, { onDelete: "set null" }),
     status: text("status").notNull(),
     surfacedAt: integer("surfaced_at", { mode: "timestamp" }).notNull(),
+    surfacedCount: integer("surfaced_count").notNull().default(0),
     actionAt: integer("action_at", { mode: "timestamp" }),
     handoffPrUrl: text("handoff_pr_url"),
     userNote: text("user_note"),
