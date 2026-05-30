@@ -1,0 +1,64 @@
+export type StackVendor = {
+  id: string;
+  name: string;
+  depNames: string[];
+  githubRepo: string;
+  ecosystem: "npm" | "python" | "cargo" | "go" | "multi";
+};
+
+export const STACK_VENDORS: StackVendor[] = [
+  { id: "nextjs", name: "Next.js", depNames: ["next"], githubRepo: "vercel/next.js", ecosystem: "npm" },
+  { id: "vite", name: "Vite", depNames: ["vite"], githubRepo: "vitejs/vite", ecosystem: "npm" },
+  { id: "vitest", name: "Vitest", depNames: ["vitest"], githubRepo: "vitest-dev/vitest", ecosystem: "npm" },
+  { id: "esbuild", name: "esbuild", depNames: ["esbuild"], githubRepo: "evanw/esbuild", ecosystem: "npm" },
+  { id: "tsx", name: "tsx", depNames: ["tsx"], githubRepo: "privatenumber/tsx", ecosystem: "npm" },
+  { id: "tailwindcss", name: "Tailwind CSS", depNames: ["tailwindcss"], githubRepo: "tailwindlabs/tailwindcss", ecosystem: "npm" },
+
+  { id: "prisma", name: "Prisma", depNames: ["prisma", "@prisma/client"], githubRepo: "prisma/prisma", ecosystem: "npm" },
+  { id: "drizzle", name: "Drizzle ORM", depNames: ["drizzle-orm", "drizzle-kit"], githubRepo: "drizzle-team/drizzle-orm", ecosystem: "npm" },
+  { id: "supabase", name: "Supabase JS", depNames: ["@supabase/supabase-js"], githubRepo: "supabase/supabase-js", ecosystem: "npm" },
+  { id: "tanstack-query", name: "TanStack Query", depNames: ["@tanstack/react-query"], githubRepo: "TanStack/query", ecosystem: "npm" },
+  { id: "bullmq", name: "BullMQ", depNames: ["bullmq"], githubRepo: "taskforcesh/bullmq", ecosystem: "npm" },
+  { id: "ioredis", name: "ioredis", depNames: ["ioredis"], githubRepo: "redis/ioredis", ecosystem: "npm" },
+  { id: "zod", name: "Zod", depNames: ["zod"], githubRepo: "colinhacks/zod", ecosystem: "npm" },
+
+  { id: "next-auth", name: "Auth.js / NextAuth", depNames: ["next-auth", "@auth/core", "@auth/prisma-adapter"], githubRepo: "nextauthjs/next-auth", ecosystem: "npm" },
+
+  { id: "openai", name: "OpenAI SDK", depNames: ["openai"], githubRepo: "openai/openai-node", ecosystem: "npm" },
+  { id: "anthropic", name: "Anthropic SDK", depNames: ["@anthropic-ai/sdk"], githubRepo: "anthropics/anthropic-sdk-typescript", ecosystem: "npm" },
+
+  { id: "viem", name: "viem", depNames: ["viem"], githubRepo: "wevm/viem", ecosystem: "npm" },
+  { id: "wagmi", name: "wagmi", depNames: ["wagmi", "@wagmi/core", "@wagmi/connectors"], githubRepo: "wevm/wagmi", ecosystem: "npm" },
+  { id: "ethers", name: "ethers.js", depNames: ["ethers"], githubRepo: "ethers-io/ethers.js", ecosystem: "npm" },
+  { id: "solana-web3", name: "Solana web3.js", depNames: ["@solana/web3.js"], githubRepo: "solana-labs/solana-web3.js", ecosystem: "npm" },
+];
+
+const byDep = new Map<string, StackVendor>();
+for (const v of STACK_VENDORS) {
+  for (const d of v.depNames) byDep.set(d.toLowerCase(), v);
+}
+
+export function vendorForDep(dep: string): StackVendor | undefined {
+  return byDep.get(dep.trim().toLowerCase());
+}
+
+export function vendorsForDeps(deps: Iterable<string>): StackVendor[] {
+  const seen = new Map<string, StackVendor>();
+  for (const d of deps) {
+    const v = vendorForDep(d);
+    if (v) seen.set(v.id, v);
+  }
+  return [...seen.values()];
+}
+
+export function parseTechSummaryDeps(techSummary: string | null): Set<string> {
+  const out = new Set<string>();
+  if (!techSummary) return out;
+  const m = techSummary.match(/deps:\s*([^\n]+)/i);
+  if (!m) return out;
+  for (const raw of m[1].split(",")) {
+    const d = raw.trim().toLowerCase();
+    if (d) out.add(d);
+  }
+  return out;
+}

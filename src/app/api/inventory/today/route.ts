@@ -6,6 +6,8 @@ import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
 import { cosineSimilarity, parseStoredEmbedding } from "@/lib/embeddings";
 import { globalDemoteThresholds, isGloballyDemoted } from "@/lib/repo-quality";
+import { findSimilarProjectPromotions } from "@/lib/cross-user-promote";
+import { parseTechSummaryDeps } from "@/fetchers/stack-watch/registry";
 
 export async function GET(req: Request) {
   const auth = await authenticate(req);
@@ -198,10 +200,13 @@ export async function GET(req: Request) {
   const MIN_COSINE = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_MIN_COSINE ?? "0.4")));
   const applyFloor = !!scopedProject && filterMode !== "zero-knowledge";
 
+  const scopedProjectDeps = parseTechSummaryDeps(scopedProject?.techSummary ?? null);
+
   type ScoredRow = CandidateRow & {
     whyShortlisted: string;
     relevance: number;
     cosine: number | null;
+    depMatch: boolean;
   };
   const filtered: ScoredRow[] = [];
   for (const c of eligible) {
@@ -242,7 +247,15 @@ export async function GET(req: Request) {
       }
     }
 
-    if (applyFloor) {
+    let depMatch = false;
+    if (scopedProject && scopedProjectDeps.size > 0 && c.source.startsWith("stack-watch:")) {
+      let candTopics: string[] = [];
+      try { candTopics = c.topics ? JSON.parse(c.topics) : []; } catch { }
+      depMatch = candTopics.some((t) => typeof t === "string" && scopedProjectDeps.has(t.toLowerCase()));
+      if (depMatch) reasons.unshift(`you depend on this — new ${c.title}`);
+    }
+
+    if (applyFloor && !depMatch) {
       const clears = cosine !== null ? cosine >= MIN_COSINE : relevance > 0;
       if (!clears) continue;
     }
@@ -252,6 +265,7 @@ export async function GET(req: Request) {
       whyShortlisted: reasons.join("; ") || "candidate eligible",
       relevance,
       cosine,
+      depMatch,
     });
   }
 
@@ -294,33 +308,102 @@ export async function GET(req: Request) {
     return true;
   });
 
-  const candidatesOut = dedup
-    .slice(0, limit)
-    .map(({ c, r }) => ({
-      candidateId: c.id,
-      repoId: r!.id,
-      repo: `${r!.owner}/${r!.name}`,
-      url: r!.url,
-      description: r!.description,
-      stars: r!.stars,
-      language: r!.primaryLanguage,
-      license: r!.license,
-      topics: c.topics ? safeParseJsonArray(c.topics) : [],
-      repoShape: c.repoShape,
-      source: c.source,
-      postedAt: c.postedAt?.toISOString() ?? null,
-      pushedAt: r!.pushedAt?.toISOString() ?? null,
-      whyShortlisted: c.whyShortlisted,
+  type OutEntry = {
+    candidateId: number | null;
+    repoId: number;
+    repo: string;
+    url: string | null;
+    description: string | null;
+    stars: number | null;
+    language: string | null;
+    license: string | null;
+    topics: string[];
+    repoShape: string | null;
+    source: string;
+    postedAt: string | null;
+    pushedAt: string | null;
+    whyShortlisted: string;
+    cosine: number | null;
+    promoted: boolean;
+    dependencyMatch: boolean;
+    projectMatch: string | null;
+  };
+
+  const ownOut: OutEntry[] = dedup.map(({ c, r }) => ({
+    candidateId: c.id as number | null,
+    repoId: r!.id,
+    repo: `${r!.owner}/${r!.name}`,
+    url: r!.url,
+    description: r!.description,
+    stars: r!.stars,
+    language: r!.primaryLanguage,
+    license: r!.license,
+    topics: c.topics ? safeParseJsonArray(c.topics) : [],
+    repoShape: c.repoShape as string | null,
+    source: c.source,
+    postedAt: c.postedAt?.toISOString() ?? null,
+    pushedAt: r!.pushedAt?.toISOString() ?? null,
+    whyShortlisted: c.whyShortlisted,
+    cosine: c.cosine as number | null,
+    promoted: false,
+    dependencyMatch: c.depMatch,
+    projectMatch: scopedProject?.slug ?? null,
+  }));
+
+  let promotedOut: OutEntry[] = [];
+  if (scopedProject && projectEmbedding) {
+    const alreadyHave = new Set<number>(excludedRepoIds);
+    for (const o of ownOut) alreadyHave.add(o.repoId);
+    const promos = await findSimilarProjectPromotions({
+      userId: auth.userId,
+      projectEmbedding,
+      excludeRepoIds: alreadyHave,
+    });
+    promotedOut = promos.map((p) => ({
+      candidateId: p.candidateId,
+      repoId: p.repoId,
+      repo: p.repo,
+      url: p.url,
+      description: p.description,
+      stars: p.stars,
+      language: p.language,
+      license: p.license,
+      topics: p.topics,
+      repoShape: p.repoShape,
+      source: p.source,
+      postedAt: p.postedAt,
+      pushedAt: p.pushedAt,
+      whyShortlisted: p.whyShortlisted,
+      cosine: p.cosine as number | null,
+      promoted: true,
+      dependencyMatch: false,
       projectMatch: scopedProject?.slug ?? null,
     }));
+  }
+
+  const mergedSeen = new Set<number>();
+  const candidatesOut = [...ownOut, ...promotedOut]
+    .sort((a, b) => {
+      if (a.dependencyMatch !== b.dependencyMatch) return a.dependencyMatch ? -1 : 1;
+      return (b.cosine ?? -1) - (a.cosine ?? -1);
+    })
+    .filter((e) => {
+      if (mergedSeen.has(e.repoId)) return false;
+      mergedSeen.add(e.repoId);
+      return true;
+    })
+    .slice(0, limit);
 
   let displayText: string | null = null;
   if (candidatesOut.length > 0 && scopedProject) {
     const top = candidatesOut[0];
-    const simMatch = top.whyShortlisted.match(/semantic similarity:\s*(\d+)%/);
-    const simStr = simMatch ? ` (~${simMatch[1]}% match)` : "";
-    const topDesc = top.description ? ` — ${top.description.slice(0, 80).replace(/\.$/, "")}` : "";
-    displayText = `By the way — ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo. Top: \`${top.repo}\`${simStr}${topDesc}. Want me to triage them?`;
+    if (top.dependencyMatch) {
+      displayText = `By the way — a dependency you use just shipped: \`${top.repo}\` (${top.repo.split("/")[1]}). ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
+    } else {
+      const simStr = typeof top.cosine === "number" ? ` (~${Math.round(top.cosine * 100)}% match)` : "";
+      const topDesc = top.description ? ` — ${top.description.slice(0, 80).replace(/\.$/, "")}` : "";
+      displayText = `By the way — ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo. Top: \`${top.repo}\`${simStr}${topDesc}. Want me to triage them?`;
+    }
   }
 
   return NextResponse.json(

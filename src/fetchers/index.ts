@@ -9,6 +9,7 @@ import { ossinsightTrendingFetcher } from "./ossinsight-trending";
 import { ghSearchFetcher } from "./gh-search";
 import { ghSearchRecentFetcher } from "./gh-search-recent";
 import { ghTargetedSearchFetcher } from "./gh-targeted-search";
+import { stackWatchFetcher } from "./stack-watch";
 import { historicalSearchFetcher } from "./historical-search";
 import { threadsFetcher } from "./threads";
 import { tiktokFetcher } from "./tiktok";
@@ -28,7 +29,7 @@ const DISCOVERED_FETCHERS: Fetcher[] = [
   tiktokFetcher,
 ];
 
-const SCOUTED_FETCHERS: Fetcher[] = [ghTargetedSearchFetcher];
+const SCOUTED_FETCHERS: Fetcher[] = [ghTargetedSearchFetcher, stackWatchFetcher];
 
 const FETCHERS: Fetcher[] = [...DISCOVERED_FETCHERS, ...SCOUTED_FETCHERS];
 

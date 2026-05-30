@@ -63,7 +63,8 @@ export function checkEligibility(
     return { eligible: false, reason: "starter template / boilerplate" };
   }
 
-  if (c.postedAt && (c.score ?? 0) < FRESHNESS_FLOOR_STARS) {
+  const isReleaseFeed = c.source.startsWith("stack-watch:");
+  if (!isReleaseFeed && c.postedAt && (c.score ?? 0) < FRESHNESS_FLOOR_STARS) {
     const ageDays = (Date.now() - c.postedAt.getTime()) / (24 * 3600 * 1000);
     if (ageDays < FRESHNESS_FLOOR_DAYS) {
       return { eligible: false, reason: `too fresh (${Math.round(ageDays)}d old, <${FRESHNESS_FLOOR_STARS}★)` };
