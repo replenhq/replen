@@ -11,6 +11,7 @@ import { ghSearchRecentFetcher } from "./gh-search-recent";
 import { ghTargetedSearchFetcher } from "./gh-targeted-search";
 import { stackWatchFetcher } from "./stack-watch";
 import { specWatchFetcher } from "./spec-watch";
+import { healthWatchFetcher } from "./health-watch";
 import { historicalSearchFetcher } from "./historical-search";
 import { threadsFetcher } from "./threads";
 import { tiktokFetcher } from "./tiktok";
@@ -30,7 +31,7 @@ const DISCOVERED_FETCHERS: Fetcher[] = [
   tiktokFetcher,
 ];
 
-const SCOUTED_FETCHERS: Fetcher[] = [ghTargetedSearchFetcher, stackWatchFetcher, specWatchFetcher];
+const SCOUTED_FETCHERS: Fetcher[] = [ghTargetedSearchFetcher, stackWatchFetcher, specWatchFetcher, healthWatchFetcher];
 
 const FETCHERS: Fetcher[] = [...DISCOVERED_FETCHERS, ...SCOUTED_FETCHERS];
 
