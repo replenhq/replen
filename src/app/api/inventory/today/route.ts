@@ -5,6 +5,7 @@ import { authenticate, corsHeaders } from "../../mcp/_auth";
 import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
 import { cosineSimilarity, parseStoredEmbedding } from "@/lib/embeddings";
+import { globalDemoteThresholds, isGloballyDemoted } from "@/lib/repo-quality";
 
 export async function GET(req: Request) {
   const auth = await authenticate(req);
@@ -150,6 +151,19 @@ export async function GET(req: Request) {
   }
   for (const [repoId, v] of latestVerdictByRepo) {
     if (v.verdict === "skip") excludedRepoIds.add(repoId);
+  }
+
+  const { minUsers: demoteMinUsers } = globalDemoteThresholds();
+  const demoteRows = await db
+    .select({
+      repoId: schema.repoQuality.repoId,
+      skipUsers: schema.repoQuality.skipUsers,
+      totalUsers: schema.repoQuality.totalUsers,
+    })
+    .from(schema.repoQuality)
+    .where(gte(schema.repoQuality.totalUsers, demoteMinUsers));
+  for (const q of demoteRows) {
+    if (isGloballyDemoted(q)) excludedRepoIds.add(q.repoId);
   }
 
   const eligibilityCtx = {

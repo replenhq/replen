@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db, schema } from "@/db/client";
 import { and, eq } from "drizzle-orm";
 import { authenticate, corsHeaders } from "../mcp/_auth";
+import { recomputeRepoQuality } from "@/lib/repo-quality";
 
 type TriageBody = {
   repo?: string;
@@ -119,6 +120,12 @@ export async function POST(req: Request) {
     })
     .returning({ id: schema.triageEvents.id })
     .get();
+
+  try {
+    await recomputeRepoQuality(repoId!);
+  } catch (e) {
+    console.warn(`[triage] repo_quality recompute failed for repo ${repoId}:`, e);
+  }
 
   return NextResponse.json(
     { ok: true, eventId: inserted?.id, repoId, projectId, verdict: body.verdict },

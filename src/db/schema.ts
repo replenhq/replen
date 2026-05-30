@@ -255,6 +255,25 @@ export const triageEvents = sqliteTable(
   })
 );
 
+export const repoQuality = sqliteTable(
+  "repo_quality",
+  {
+    repoId: integer("repo_id").primaryKey().references(() => repos.id, { onDelete: "cascade" }),
+    adoptUsers: integer("adopt_users").notNull().default(0),
+    portUsers: integer("port_users").notNull().default(0),
+    skipUsers: integer("skip_users").notNull().default(0),
+    deferUsers: integer("defer_users").notNull().default(0),
+    totalUsers: integer("total_users").notNull().default(0),
+    avgScore: real("avg_score"),
+    lastTriagedAt: integer("last_triaged_at", { mode: "timestamp" }),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxSkip: index("idx_repo_quality_skip").on(t.skipUsers, t.totalUsers),
+    idxPositive: index("idx_repo_quality_positive").on(t.adoptUsers, t.portUsers),
+  })
+);
+
 export const matches = sqliteTable(
   "matches",
   {
