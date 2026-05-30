@@ -13,9 +13,27 @@ export async function GET(req: Request) {
   }
 
   const url = new URL(req.url);
-  const days = Math.min(Math.max(parseInt(url.searchParams.get("days") ?? "2", 10) || 2, 1), 30);
   const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") ?? "20", 10) || 20, 1), 50);
   const repoFilter = url.searchParams.get("repo")?.trim().toLowerCase() || null;
+
+  const FIRSTRUN_DAYS = Math.min(365, Math.max(1, parseInt(process.env.REPLEN_FIRSTRUN_DAYS ?? "180", 10) || 180));
+  const STEADY_DAYS = Math.min(90, Math.max(1, parseInt(process.env.REPLEN_STEADY_DAYS ?? "7", 10) || 7));
+  const explicitDays = url.searchParams.get("days");
+  let days: number;
+  let windowReason: string;
+  if (explicitDays !== null && explicitDays.trim() !== "") {
+    days = Math.min(365, Math.max(1, parseInt(explicitDays, 10) || STEADY_DAYS));
+    windowReason = "explicit";
+  } else {
+    const prior = await db
+      .select({ id: schema.userMatchState.id })
+      .from(schema.userMatchState)
+      .where(eq(schema.userMatchState.userId, auth.userId))
+      .limit(1);
+    const firstRun = prior.length === 0;
+    days = firstRun ? FIRSTRUN_DAYS : STEADY_DAYS;
+    windowReason = firstRun ? "first-run" : "steady";
+  }
 
   const filterMode = (auth.settings.filterMode ?? "tags") as "zero-knowledge" | "tags" | "fingerprint";
 
@@ -116,6 +134,24 @@ export async function GET(req: Request) {
     }
   }
 
+  const triageRows = await db
+    .select({
+      repoId: schema.triageEvents.repoId,
+      verdict: schema.triageEvents.verdict,
+      createdAt: schema.triageEvents.createdAt,
+    })
+    .from(schema.triageEvents)
+    .where(eq(schema.triageEvents.userId, auth.userId));
+  const latestVerdictByRepo = new Map<number, { verdict: string; at: number }>();
+  for (const t of triageRows) {
+    const at = t.createdAt ? t.createdAt.getTime() : 0;
+    const prev = latestVerdictByRepo.get(t.repoId);
+    if (!prev || at >= prev.at) latestVerdictByRepo.set(t.repoId, { verdict: t.verdict, at });
+  }
+  for (const [repoId, v] of latestVerdictByRepo) {
+    if (v.verdict === "skip") excludedRepoIds.add(repoId);
+  }
+
   const eligibilityCtx = {
     detectedLanguages: auth.settings.detectedLanguages ?? null,
     knownDeps: null,
@@ -144,6 +180,9 @@ export async function GET(req: Request) {
   const projectEmbedding = scopedProject
     ? parseStoredEmbedding(scopedProject.embedding ?? null)
     : null;
+
+  const MIN_COSINE = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_MIN_COSINE ?? "0.4")));
+  const applyFloor = !!scopedProject && filterMode !== "zero-knowledge";
 
   type ScoredRow = CandidateRow & {
     whyShortlisted: string;
@@ -187,6 +226,11 @@ export async function GET(req: Request) {
           reasons.push(`semantic similarity: ${(sim * 100).toFixed(0)}%`);
         }
       }
+    }
+
+    if (applyFloor) {
+      const clears = cosine !== null ? cosine >= MIN_COSINE : relevance > 0;
+      if (!clears) continue;
     }
 
     filtered.push({
@@ -270,6 +314,8 @@ export async function GET(req: Request) {
       filterMode,
       scopedTo: scopedProject ? `${scopedProject.slug} (${scopedProject.githubFullName})` : null,
       days,
+      windowReason,
+      minCosine: applyFloor ? MIN_COSINE : null,
       totalConsidered,
       afterEligibility,
       afterFilter,
