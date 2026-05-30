@@ -278,10 +278,11 @@ export async function GET(req: Request) {
   });
   const afterFilter = filtered.length;
 
-  const repoIds = [...new Set(filtered.map((c) => c.githubUrl ? null : null).filter(Boolean))];
-  void repoIds;
+  const isFeedSource = (src: string) => src.startsWith("stack-watch:") || src.startsWith("spec-watch:");
+  const normalFiltered = filtered.filter((c) => !isFeedSource(c.source));
+  const feedFiltered = filtered.filter((c) => isFeedSource(c.source));
 
-  const ownerNamePairs = filtered
+  const ownerNamePairs = normalFiltered
     .map((c) => {
       const on = c.githubUrl ? extractOwnerName(c.githubUrl) : null;
       return on ? { ...c, owner: on.owner, name: on.name } : null;
@@ -310,8 +311,9 @@ export async function GET(req: Request) {
 
   type OutEntry = {
     candidateId: number | null;
-    repoId: number;
+    repoId: number | null;
     repo: string;
+    title: string;
     url: string | null;
     description: string | null;
     stars: number | null;
@@ -333,6 +335,7 @@ export async function GET(req: Request) {
     candidateId: c.id as number | null,
     repoId: r!.id,
     repo: `${r!.owner}/${r!.name}`,
+    title: `${r!.owner}/${r!.name}`,
     url: r!.url,
     description: r!.description,
     stars: r!.stars,
@@ -350,10 +353,51 @@ export async function GET(req: Request) {
     projectMatch: scopedProject?.slug ?? null,
   }));
 
+  const feedOut: OutEntry[] = [];
+  const feedSeen = new Set<string>();
+  for (const c of feedFiltered) {
+    const on = c.githubUrl ? extractOwnerName(c.githubUrl) : null;
+    let repoId: number | null = null;
+    if (on) {
+      const r = await db
+        .select({ id: schema.repos.id })
+        .from(schema.repos)
+        .where(and(eq(schema.repos.owner, on.owner), eq(schema.repos.name, on.name)))
+        .get();
+      repoId = r?.id ?? null;
+    }
+    if (repoId !== null && excludedRepoIds.has(repoId)) continue;
+    const dedupKey = repoId !== null ? `r:${repoId}` : `${c.source}:${c.sourceItemId}`;
+    if (feedSeen.has(dedupKey)) continue;
+    feedSeen.add(dedupKey);
+    const raw = safeParseRaw(c.rawJson);
+    feedOut.push({
+      candidateId: c.id,
+      repoId,
+      repo: on ? `${on.owner}/${on.name}` : (asString(raw?.specName) ?? asString(raw?.vendor) ?? c.source),
+      title: asString(c.title) ?? (on ? `${on.owner}/${on.name}` : c.source),
+      url: c.url,
+      description: asString(raw?.notes) ?? asString(raw?.summary) ?? null,
+      stars: null,
+      language: null,
+      license: null,
+      topics: c.topics ? safeParseJsonArray(c.topics) : [],
+      repoShape: null,
+      source: c.source,
+      postedAt: c.postedAt?.toISOString() ?? null,
+      pushedAt: null,
+      whyShortlisted: c.whyShortlisted,
+      cosine: c.cosine as number | null,
+      promoted: false,
+      dependencyMatch: c.depMatch,
+      projectMatch: scopedProject?.slug ?? null,
+    });
+  }
+
   let promotedOut: OutEntry[] = [];
   if (scopedProject && projectEmbedding) {
     const alreadyHave = new Set<number>(excludedRepoIds);
-    for (const o of ownOut) alreadyHave.add(o.repoId);
+    for (const o of [...ownOut, ...feedOut]) if (o.repoId !== null) alreadyHave.add(o.repoId);
     const promos = await findSimilarProjectPromotions({
       userId: auth.userId,
       projectEmbedding,
@@ -363,6 +407,7 @@ export async function GET(req: Request) {
       candidateId: p.candidateId,
       repoId: p.repoId,
       repo: p.repo,
+      title: p.repo,
       url: p.url,
       description: p.description,
       stars: p.stars,
@@ -382,12 +427,13 @@ export async function GET(req: Request) {
   }
 
   const mergedSeen = new Set<number>();
-  const candidatesOut = [...ownOut, ...promotedOut]
+  const candidatesOut = [...ownOut, ...feedOut, ...promotedOut]
     .sort((a, b) => {
       if (a.dependencyMatch !== b.dependencyMatch) return a.dependencyMatch ? -1 : 1;
       return (b.cosine ?? -1) - (a.cosine ?? -1);
     })
     .filter((e) => {
+      if (e.repoId === null) return true;
       if (mergedSeen.has(e.repoId)) return false;
       mergedSeen.add(e.repoId);
       return true;
@@ -398,7 +444,10 @@ export async function GET(req: Request) {
   if (candidatesOut.length > 0 && scopedProject) {
     const top = candidatesOut[0];
     if (top.dependencyMatch) {
-      displayText = `By the way — a dependency you use just shipped: \`${top.repo}\` (${top.repo.split("/")[1]}). ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
+      const lead = top.source.startsWith("spec-watch:")
+        ? `a standard your code implements just changed — ${top.title}`
+        : `a dependency you use just shipped — ${top.title}`;
+      displayText = `By the way — ${lead}. ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
     } else {
       const simStr = typeof top.cosine === "number" ? ` (~${Math.round(top.cosine * 100)}% match)` : "";
       const topDesc = top.description ? ` — ${top.description.slice(0, 80).replace(/\.$/, "")}` : "";
@@ -441,4 +490,18 @@ function safeParseJsonArray(raw: string): string[] {
   } catch {
     return [];
   }
+}
+
+function safeParseRaw(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const o = JSON.parse(raw);
+    return o && typeof o === "object" ? (o as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function asString(v: unknown): string | null {
+  return typeof v === "string" && v.length > 0 ? v : null;
 }
