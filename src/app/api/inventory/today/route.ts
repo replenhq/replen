@@ -43,7 +43,7 @@ export async function GET(req: Request) {
   let scopedProjectId: number | null = null;
   let scopedProject: typeof schema.projectProfiles.$inferSelect | null = null;
   if (repoFilter) {
-    const p = await db
+    let p = await db
       .select()
       .from(schema.projectProfiles)
       .where(and(
@@ -51,6 +51,26 @@ export async function GET(req: Request) {
         sql`LOWER(${schema.projectProfiles.githubFullName}) = ${repoFilter}`,
       ))
       .get();
+
+    if (!p && repoFilter.includes("/")) {
+      const namePart = repoFilter.slice(repoFilter.indexOf("/") + 1);
+      const byName = await db
+        .select()
+        .from(schema.projectProfiles)
+        .where(and(
+          eq(schema.projectProfiles.userId, auth.userId),
+          sql`LOWER(substr(${schema.projectProfiles.githubFullName}, instr(${schema.projectProfiles.githubFullName}, '/') + 1)) = ${namePart}`,
+        ));
+      if (byName.length > 0) {
+        byName.sort((a, b) =>
+          (Number(!!(b.active && b.included)) - Number(!!(a.active && a.included))) ||
+          (Number(b.embedding != null) - Number(a.embedding != null)) ||
+          ((b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0)),
+        );
+        p = byName[0];
+      }
+    }
+
     if (p && p.active && p.included) {
       scopedProjectId = p.id;
       scopedProject = p;

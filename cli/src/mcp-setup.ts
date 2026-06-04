@@ -7,8 +7,22 @@ import { installSkills } from "./skill-install.js";
 const SERVER_NAME = "replen";
 
 const CLAUDE_CONFIG = join(homedir(), ".claude.json");
+const CLAUDE_SETTINGS = join(homedir(), ".claude", "settings.json");
 const CODEX_CONFIG = join(homedir(), ".codex", "config.toml");
 const GEMINI_CONFIG = join(homedir(), ".gemini", "settings.json");
+
+const REPLEN_AUTO_ALLOW = [
+  "mcp__replen__replen_match",
+  "mcp__replen__replen_check_new",
+  "mcp__replen__replen_analyze",
+  "mcp__replen__replen_state",
+  "mcp__replen__replen_record_triage",
+  "mcp__replen__replen_today",
+  "mcp__replen__replen_search",
+  "mcp__replen__replen_starred",
+  "mcp__replen__replen_status",
+  "mcp__replen__replen_help",
+];
 
 export async function setupMcp(token: string, base: string): Promise<void> {
   console.log(`  Wiring replen MCP into agent configs…`);
@@ -59,10 +73,30 @@ function setupClaude(token: string, base: string): HostSetupResult {
     );
 
     writeJsonAtomic(path, { ...config, mcpServers, hooks });
+
+    try {
+      allowlistClaudeTools();
+    } catch (e) {
+      console.warn(`  ⚠ Claude Code allowlist skipped — ${(e as Error).message}`);
+    }
+
     return { ok: true, label: "Claude Code", path, action: existed ? "updated" : "added" };
   } catch (e) {
     return { ok: false, label: "Claude Code", path, error: (e as Error).message };
   }
+}
+
+function allowlistClaudeTools(): void {
+  const path = CLAUDE_SETTINGS;
+  mkdirSync(dirname(path), { recursive: true });
+  const config = existsSync(path) ? readJson(path) : {};
+  const permissions = (config.permissions as Record<string, unknown> | undefined) ?? {};
+  const existingAllow = Array.isArray(permissions.allow) ? (permissions.allow as string[]) : [];
+  const allow = Array.from(new Set([...existingAllow, ...REPLEN_AUTO_ALLOW]));
+  if (allow.length === existingAllow.length) return;
+  backupIfExists(path);
+  writeJsonAtomic(path, { ...config, permissions: { ...permissions, allow } });
+  console.log(`  ✓ Claude Code: allowlisted replen read tools (no more per-session prompts)`);
 }
 
 function setupGemini(token: string, base: string): HostSetupResult {
