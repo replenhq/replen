@@ -233,11 +233,12 @@ export async function GET(req: Request) {
     ? parseStoredFacetEmbeddings(scopedProject.facetEmbeddings ?? null)
     : [];
   let productRepoCount = 1;
+  const productDeps = new Set<string>(parseTechSummaryDeps(scopedProject?.techSummary ?? null));
   if (scopedProject) {
     const productKey = scopedProject.productKey ?? deriveProductKey(scopedProject.githubFullName);
     if (productKey) {
       const siblings = await db
-        .select({ slug: schema.projectProfiles.slug, githubFullName: schema.projectProfiles.githubFullName, facetEmbeddings: schema.projectProfiles.facetEmbeddings, productKey: schema.projectProfiles.productKey })
+        .select({ slug: schema.projectProfiles.slug, githubFullName: schema.projectProfiles.githubFullName, facetEmbeddings: schema.projectProfiles.facetEmbeddings, productKey: schema.projectProfiles.productKey, techSummary: schema.projectProfiles.techSummary })
         .from(schema.projectProfiles)
         .where(and(
           eq(schema.projectProfiles.userId, auth.userId),
@@ -252,6 +253,7 @@ export async function GET(req: Request) {
         for (const f of parseStoredFacetEmbeddings(s.facetEmbeddings ?? null)) {
           projectFacets.push({ ...f, repo: s.slug });
         }
+        for (const d of parseTechSummaryDeps(s.techSummary)) productDeps.add(d);
       }
     }
   }
@@ -261,6 +263,7 @@ export async function GET(req: Request) {
   const ADJ_HI = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_ADJ_HI ?? "0.85")));
   const ADJ_MAX = Math.max(0, parseInt(process.env.REPLEN_ADJ_MAX ?? "2", 10) || 2);
   const ADJ_SHOW_BELOW = Math.max(0, parseInt(process.env.REPLEN_ADJ_SHOW_BELOW ?? "4", 10) || 4);
+  const MIN_FACETS_FOR_CATALOGUE = Math.max(0, parseInt(process.env.REPLEN_MIN_FACETS_FOR_CATALOGUE ?? "3", 10) || 3);
 
   const MIN_COSINE = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_MIN_COSINE ?? "0.48")));
   const applyFloor = !!scopedProject && filterMode !== "zero-knowledge";
@@ -275,7 +278,13 @@ export async function GET(req: Request) {
     depMatch: boolean;
   };
   const filtered: ScoredRow[] = [];
+  const isFeedSrc = (src: string) =>
+    src.startsWith("stack-watch:") || src.startsWith("spec-watch:") || src.startsWith("health-watch:") || src.startsWith("security-watch:");
   for (const c of eligible) {
+    if (productDeps.size > 0 && !isFeedSrc(c.source)) {
+      const on = c.githubUrl ? extractOwnerName(c.githubUrl) : null;
+      if (on && (productDeps.has(on.name.toLowerCase()) || productDeps.has(on.owner.toLowerCase()))) continue;
+    }
     const reasons: string[] = [];
     let relevance = 0;
     let topicHits: string[] = [];
@@ -546,8 +555,17 @@ export async function GET(req: Request) {
     }));
   }
 
+  const projectLanguages = new Set<string>();
+  try {
+    const s = scopedProject?.summaryJson ? JSON.parse(scopedProject.summaryJson) : null;
+    for (const l of (s?.languageSignals?.detected ?? []) as unknown[]) if (typeof l === "string") projectLanguages.add(l.toLowerCase());
+  } catch { }
+  if (projectLanguages.size === 0) {
+    for (const l of (auth.settings.detectedLanguages ?? "").split(",")) { const t = l.trim().toLowerCase(); if (t) projectLanguages.add(t); }
+  }
+
   let catalogueOut: OutEntry[] = [];
-  if (scopedProject && applyFloor && (projectEmbedding || projectFacets.length > 0)) {
+  if (scopedProject && applyFloor && projectFacets.length >= MIN_FACETS_FOR_CATALOGUE) {
     const alreadyShown = new Set<string>();
     for (const o of [...ownOut, ...feedOut, ...promotedOut]) if (o.repo) alreadyShown.add(o.repo.toLowerCase());
     if (scopedProject.githubFullName) alreadyShown.add(scopedProject.githubFullName.toLowerCase());
@@ -558,6 +576,8 @@ export async function GET(req: Request) {
       competitorCentroid: COMPETITOR_CENTROID,
       facetLead: FACET_LEAD,
       excludeFullNames: alreadyShown,
+      projectLanguages,
+      knownDeps: productDeps,
       limit,
     });
     const resolved = await Promise.all(matches.map(async (m) => {
@@ -621,7 +641,7 @@ export async function GET(req: Request) {
     })
     .slice(0, limit);
 
-  if (scopedProject && applyFloor && projectFacets.length > 0 && ADJ_MAX > 0 && candidatesOut.length < ADJ_SHOW_BELOW) {
+  if (scopedProject && applyFloor && projectFacets.length >= MIN_FACETS_FOR_CATALOGUE && ADJ_MAX > 0 && candidatesOut.length < ADJ_SHOW_BELOW) {
     const ownedCaps = new Set(projectFacets.map((f) => f.label.toLowerCase()));
     const shownNames = new Set(candidatesOut.map((c) => c.repo.toLowerCase()));
     if (scopedProject.githubFullName) shownNames.add(scopedProject.githubFullName.toLowerCase());

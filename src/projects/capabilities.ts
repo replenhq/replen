@@ -130,6 +130,11 @@ const GENERIC_TAGS = new Set([
   "dashboard", "dashboards", "automation", "integration", "platform",
   "python", "javascript", "typescript", "java", "golang", "rust", "ruby",
   "php", "swift", "kotlin", "scala", "node", "nodejs", "asyncio",
+  "claude code", "claude-code", "claude code configuration", "claude code config",
+  "ai assistant", "ai coding assistant", "ai coding", "coding agent", "coding agents",
+  "cursor", "copilot", "github copilot", "model context protocol", "mcp",
+  "mcp server", "agent configuration", "ai agents", "ai agent", "agentic",
+  "slash commands", "subagents", "hooks", "claude", "gemini", "codex",
 ]);
 
 export function mergeCapabilityTags(

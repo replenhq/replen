@@ -21,6 +21,19 @@ export type CatalogueMatch = {
   rising: boolean;
 };
 
+const PLATFORM_LOCKED = new Set(["java", "kotlin", "swift", "objective-c", "objective-c++", "dart", "c#", "scala", "groovy"]);
+const JS_FAMILY = new Set(["javascript", "typescript", "coffeescript"]);
+const CROSS_LANG_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_CROSSLANG_PENALTY ?? "0.06"));
+
+function languagePenalty(projectLangs: Set<string>, repoLang: string | null): number {
+  if (!repoLang || projectLangs.size === 0) return 0;
+  const rl = repoLang.toLowerCase();
+  if (projectLangs.has(rl)) return 0;
+  if (JS_FAMILY.has(rl) && [...projectLangs].some((l) => JS_FAMILY.has(l))) return 0;
+  if (PLATFORM_LOCKED.has(rl)) return Infinity;
+  return CROSS_LANG_PENALTY;
+}
+
 const RECENCY_MONTHS = Math.max(1, parseInt(process.env.REPLEN_CATALOGUE_RECENCY_MONTHS ?? "12", 10) || 12);
 const RECENCY_MAX_BOOST = Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_RECENCY_BOOST ?? "0.08"));
 const RISING_MONTHS = Math.max(1, parseInt(process.env.REPLEN_CATALOGUE_RISING_MONTHS ?? "9", 10) || 9);
@@ -41,9 +54,11 @@ export async function catalogueMatches(opts: {
   competitorCentroid: number;
   facetLead: number;
   excludeFullNames: Set<string>;
+  projectLanguages: Set<string>;
+  knownDeps: Set<string>;
   limit: number;
 }): Promise<CatalogueMatch[]> {
-  const { projectEmbedding, projectFacets, minCosine, competitorCentroid, facetLead, excludeFullNames, limit } = opts;
+  const { projectEmbedding, projectFacets, minCosine, competitorCentroid, facetLead, excludeFullNames, projectLanguages, knownDeps, limit } = opts;
   if (!projectEmbedding && projectFacets.length === 0) return [];
 
   const rows = await db
@@ -56,6 +71,7 @@ export async function catalogueMatches(opts: {
   const out: CatalogueMatch[] = [];
   for (const r of rows) {
     if (excludeFullNames.has(r.fullName.toLowerCase())) continue;
+    if (knownDeps.size > 0 && (knownDeps.has(r.name.toLowerCase()) || knownDeps.has(r.owner.toLowerCase()))) continue;
     const emb = parseStoredEmbedding(r.embedding);
     if (!emb) continue;
 
@@ -71,7 +87,9 @@ export async function catalogueMatches(opts: {
     }
 
     const cosine = Math.max(cVal, bestFacet);
-    if (!Number.isFinite(cosine) || cosine < minCosine) continue;
+    const langPen = languagePenalty(projectLanguages, r.primaryLanguage);
+    if (langPen === Infinity) continue;
+    if (!Number.isFinite(cosine) || cosine - langPen < minCosine) continue;
 
     const facetLeads = Number.isFinite(bestFacet) && bestFacet >= cVal + facetLead;
     if (r.repoShape === "app" && Number.isFinite(centroidCos) && centroidCos >= competitorCentroid && !facetLeads) continue;
@@ -95,7 +113,8 @@ export async function catalogueMatches(opts: {
     });
   }
 
-  out.sort((a, b) => (b.cosine + (b.rising ? recencyBoost(b.ageDays) : 0)) - (a.cosine + (a.rising ? recencyBoost(a.ageDays) : 0)));
+  const score = (m: CatalogueMatch) => m.cosine + (m.rising ? recencyBoost(m.ageDays) : 0) - languagePenalty(projectLanguages, m.language);
+  out.sort((a, b) => score(b) - score(a));
   return out.slice(0, limit);
 }
 

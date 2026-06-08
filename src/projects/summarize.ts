@@ -2,7 +2,7 @@ import { chatCompletion, triageModel } from "../analyzer/llm";
 import { capabilitiesFromDeps, mergeCapabilityTags } from "./capabilities";
 import { parseTechSummaryDeps } from "../fetchers/stack-watch/registry";
 
-export const PROMPT_VERSION = "4";
+export const PROMPT_VERSION = "5";
 
 export const STALENESS_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -113,8 +113,12 @@ Rules:
        "Bayesian inference","realtime streaming"]
   Each tag must be something you could paste into GitHub search and get
   relevant libraries back. FORBIDDEN: the project's own name, domain words
-  ("defense","fintech"), UI features ("dashboard","map view"), and vague
-  terms ("data","api","backend"). Be specific and thorough, not generic.
+  ("defense","fintech"), UI features ("dashboard","map view"), vague terms
+  ("data","api","backend"), and — IMPORTANT — AI-tooling / assistant config
+  (Claude Code, Cursor, Copilot, MCP, agents, hooks, "Claude Code
+  Configuration"). Those describe HOW the project is developed, not what it
+  DOES — ignore them even when CLAUDE.md / AGENTS.md / GEMINI.md mention them.
+  Be specific and thorough about the project's REAL technical work, not generic.
 
 Output JSON only. No prose before or after. Schema:
 {
