@@ -15,6 +15,7 @@ import {
 } from "../lib/embeddings";
 import { facetInputsFor, embedFacets } from "../projects/facets";
 import { refreshCatalogue } from "../catalogue/builder";
+import { SEED_CAPABILITIES, isSeedCapability } from "../catalogue/seed-capabilities";
 import { createHash } from "node:crypto";
 function sha256Hex(text: string): string {
   return createHash("sha256").update(text).digest("hex");
@@ -549,26 +550,40 @@ async function refreshStaleProjectEmbeddings(runId: number, userId: number): Pro
 }
 
 async function refreshCatalogueStep(runId: number, userId: number): Promise<void> {
-  const projects = await db
-    .select({ summaryJson: schema.projectProfiles.summaryJson })
+  const K = Math.max(1, parseInt(process.env.REPLEN_CATALOGUE_MIN_USERS ?? "2", 10) || 2);
+
+  const all = await db
+    .select({ uid: schema.projectProfiles.userId, summaryJson: schema.projectProfiles.summaryJson })
     .from(schema.projectProfiles)
-    .where(and(
-      eq(schema.projectProfiles.userId, userId),
-      eq(schema.projectProfiles.active, true),
-      eq(schema.projectProfiles.included, true),
-    ));
-  const labels = new Set<string>();
-  for (const p of projects) {
-    if (!p.summaryJson) continue;
-    try {
-      const s = JSON.parse(p.summaryJson) as ProjectSummary;
-      for (const t of s.capabilityTags ?? []) if (typeof t === "string") labels.add(t);
-    } catch { }
+    .where(and(eq(schema.projectProfiles.active, true), eq(schema.projectProfiles.included, true)));
+  const usersByLabel = new Map<string, Set<number>>();
+  const myLabels: string[] = [];
+  const mySeen = new Set<string>();
+  for (const p of all) {
+    if (!p.summaryJson || p.uid == null) continue;
+    const uid = p.uid;
+    let caps: string[] = [];
+    try { caps = (JSON.parse(p.summaryJson) as ProjectSummary).capabilityTags ?? []; } catch { continue; }
+    for (const c of caps) {
+      if (typeof c !== "string") continue;
+      const k = c.toLowerCase();
+      let s = usersByLabel.get(k);
+      if (!s) { s = new Set(); usersByLabel.set(k, s); }
+      s.add(uid);
+      if (uid === userId && !mySeen.has(k)) { mySeen.add(k); myLabels.push(c); }
+    }
   }
-  if (labels.size === 0) return;
-  const { searched, upserted } = await refreshCatalogue([...labels]);
+
+  const shareableMine = myLabels.filter(
+    (l) => isSeedCapability(l) || (usersByLabel.get(l.toLowerCase())?.size ?? 0) >= K,
+  );
+  const toRefresh = Array.from(new Set([...SEED_CAPABILITIES, ...shareableMine]));
+  const withheld = myLabels.length - shareableMine.length;
+
+  const { searched, upserted } = await refreshCatalogue(toRefresh);
   if (searched > 0) {
-    void recordEvent(runId, userId, "scan", `Capability catalogue: refreshed ${searched} capabilit${searched === 1 ? "y" : "ies"} → ${upserted} librar${upserted === 1 ? "y" : "ies"} indexed`);
+    const note = withheld > 0 ? ` (${withheld} project-specific capabilit${withheld === 1 ? "y" : "ies"} kept private)` : "";
+    void recordEvent(runId, userId, "scan", `Capability catalogue: refreshed ${searched} capabilit${searched === 1 ? "y" : "ies"} → ${upserted} librar${upserted === 1 ? "y" : "ies"} indexed${note}`);
   }
 }
 

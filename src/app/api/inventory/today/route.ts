@@ -233,8 +233,8 @@ export async function GET(req: Request) {
     : [];
   const COMPETITOR_CENTROID = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_COMPETITOR_CENTROID ?? "0.5")));
   const FACET_LEAD = Math.max(0, parseFloat(process.env.REPLEN_FACET_LEAD ?? "0.04"));
-  const ADJ_LO = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_ADJ_LO ?? "0.45")));
-  const ADJ_HI = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_ADJ_HI ?? "0.62")));
+  const ADJ_LO = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_ADJ_LO ?? "0.58")));
+  const ADJ_HI = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_ADJ_HI ?? "0.85")));
   const ADJ_MAX = Math.max(0, parseInt(process.env.REPLEN_ADJ_MAX ?? "2", 10) || 2);
   const ADJ_SHOW_BELOW = Math.max(0, parseInt(process.env.REPLEN_ADJ_SHOW_BELOW ?? "4", 10) || 4);
 
@@ -557,9 +557,13 @@ export async function GET(req: Request) {
         source: "catalogue",
         postedAt: null,
         pushedAt: null,
-        whyShortlisted: m.matchedFacet
-          ? `catalogue: fits your ${m.matchedFacet} capability (${(m.cosine * 100).toFixed(0)}%)`
-          : `catalogue: semantic match (${(m.cosine * 100).toFixed(0)}%)`,
+        whyShortlisted: (() => {
+          const ageMo = m.ageDays != null ? Math.round(m.ageDays / 30) : null;
+          const fit = m.matchedFacet ? `fits your ${m.matchedFacet} capability` : "semantic match";
+          const pct = `${(m.cosine * 100).toFixed(0)}%`;
+          if (m.rising && ageMo != null) return `rising — ${fit}, ${ageMo}mo old (${pct})`;
+          return `catalogue: ${fit} (${pct})`;
+        })(),
         cosine: m.cosine,
         matchedFacet: m.matchedFacet,
         promoted: false,

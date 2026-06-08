@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,10 +15,12 @@ type SkillSpec = {
 
 const SKILLS: SkillSpec[] = [
   {
-    name: "replen-match",
-    files: ["replen-match/SKILL.md"],
+    name: "replen",
+    files: ["replen/SKILL.md"],
   },
 ];
+
+const LEGACY_SKILL_DIRS = ["replen-match"];
 
 export function installSkills(): void {
   if (!existsSync(BUNDLED_SKILLS_ROOT)) {
@@ -26,6 +28,12 @@ export function installSkills(): void {
     return;
   }
   mkdirSync(CLAUDE_SKILLS_ROOT, { recursive: true });
+  for (const old of LEGACY_SKILL_DIRS) {
+    const oldFile = join(CLAUDE_SKILLS_ROOT, old, "SKILL.md");
+    if (existsSync(oldFile)) {
+      try { rmSync(join(CLAUDE_SKILLS_ROOT, old), { recursive: true, force: true }); } catch { }
+    }
+  }
   let installed = 0;
   for (const skill of SKILLS) {
     for (const rel of skill.files) {

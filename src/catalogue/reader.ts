@@ -1,6 +1,7 @@
 import { db, schema } from "../db/client";
 import { desc, isNotNull } from "drizzle-orm";
 import { cosineSimilarity, parseStoredEmbedding, type FacetEmbedding } from "../lib/embeddings";
+import { KEEP_KINDS, RISING_KINDS, type RepoKind } from "./classify";
 
 export type CatalogueMatch = {
   fullName: string;
@@ -15,7 +16,20 @@ export type CatalogueMatch = {
   repoShape: string | null;
   cosine: number;
   matchedFacet: string | null;
+  ageDays: number | null;
+  rising: boolean;
 };
+
+const RECENCY_MONTHS = Math.max(1, parseInt(process.env.REPLEN_CATALOGUE_RECENCY_MONTHS ?? "12", 10) || 12);
+const RECENCY_MAX_BOOST = Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_RECENCY_BOOST ?? "0.08"));
+const RISING_MONTHS = Math.max(1, parseInt(process.env.REPLEN_CATALOGUE_RISING_MONTHS ?? "9", 10) || 9);
+
+function recencyBoost(ageDays: number | null): number {
+  if (ageDays == null || ageDays < 0) return 0;
+  const windowDays = RECENCY_MONTHS * 30;
+  if (ageDays >= windowDays) return 0;
+  return RECENCY_MAX_BOOST * (1 - ageDays / windowDays);
+}
 
 const SCAN_CAP = Math.max(100, parseInt(process.env.REPLEN_CATALOGUE_SCAN_CAP ?? "4000", 10) || 4000);
 
@@ -60,18 +74,24 @@ export async function catalogueMatches(opts: {
     const facetLeads = Number.isFinite(bestFacet) && bestFacet >= cVal + facetLead;
     if (r.repoShape === "app" && Number.isFinite(centroidCos) && centroidCos >= competitorCentroid && !facetLeads) continue;
 
+    const kind = (r.kind ?? "unknown") as RepoKind;
+    if (r.kind && !KEEP_KINDS.has(kind)) continue;
+
     const matchedFacet = bestFacetLabel !== null && Number.isFinite(bestFacet) && bestFacet >= cVal ? bestFacetLabel : null;
     let topics: string[] = [];
     try { topics = r.topics ? JSON.parse(r.topics) : []; } catch { }
 
+    const ageDays = r.createdAt ? Math.floor((Date.now() - r.createdAt.getTime()) / 86_400_000) : null;
+    const recencyEligible = RISING_KINDS.has(kind);
     out.push({
       fullName: r.fullName, owner: r.owner, name: r.name, description: r.description,
       url: r.url, stars: r.stars, language: r.primaryLanguage, license: r.license,
       topics, repoShape: r.repoShape, cosine, matchedFacet,
+      ageDays, rising: recencyEligible && ageDays != null && ageDays <= RISING_MONTHS * 30,
     });
   }
 
-  out.sort((a, b) => b.cosine - a.cosine);
+  out.sort((a, b) => (b.cosine + (b.rising ? recencyBoost(b.ageDays) : 0)) - (a.cosine + (a.rising ? recencyBoost(a.ageDays) : 0)));
   return out.slice(0, limit);
 }
 
@@ -139,6 +159,8 @@ export async function adjacentMatches(opts: {
         fullName: r.fullName, owner: r.owner, name: r.name, description: r.description,
         url: r.url, stars: r.stars, language: r.primaryLanguage, license: r.license,
         topics, repoShape: r.repoShape, cosine: a.cos, matchedFacet: null,
+        ageDays: r.createdAt ? Math.floor((Date.now() - r.createdAt.getTime()) / 86_400_000) : null,
+        rising: false,
         adjacentTo: a.nearest, adjacentCapability: a.label,
       });
       break;
