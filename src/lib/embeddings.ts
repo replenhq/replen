@@ -220,7 +220,7 @@ export function parseStoredFacetEmbeddings(raw: string | null | undefined): Face
   }
 }
 
-export const FACET_SCHEME_VERSION = "1";
+export const FACET_SCHEME_VERSION = "2";
 export function facetSetHash(labels: string[]): string {
   return sha256(`${FACET_SCHEME_VERSION}:${labels.map((l) => l.toLowerCase()).join("|")}`);
 }

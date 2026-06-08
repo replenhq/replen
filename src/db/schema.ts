@@ -477,3 +477,36 @@ export const matchInsights = sqliteTable(
     idxUserCreated: index("idx_insights_user_created").on(t.userId, t.createdAt),
   })
 );
+
+export const catalogueRepos = sqliteTable(
+  "catalogue_repos",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    fullName: text("full_name").notNull(),
+    owner: text("owner").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    url: text("url"),
+    topics: text("topics"),
+    stars: integer("stars"),
+    primaryLanguage: text("primary_language"),
+    repoShape: text("repo_shape"),
+    license: text("license"),
+    pushedAt: integer("pushed_at", { mode: "timestamp" }),
+    embedding: text("embedding"),
+    capabilities: text("capabilities"),
+    firstSeen: integer("first_seen", { mode: "timestamp" }).notNull(),
+    lastSeen: integer("last_seen", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqFullName: uniqueIndex("uniq_catalogue_full_name").on(t.fullName),
+    idxStars: index("idx_catalogue_stars").on(t.stars),
+  })
+);
+
+export const catalogueCapabilities = sqliteTable("catalogue_capabilities", {
+  label: text("label").primaryKey(),
+  lastRefreshedAt: integer("last_refreshed_at", { mode: "timestamp" }).notNull(),
+  repoCount: integer("repo_count").notNull().default(0),
+});
