@@ -33,8 +33,12 @@ function pickApiKey(slot: "primary" | "sensitive"): string {
   }
   if (slot === "primary") {
     const k = readRunOrEnv("deepseekApiKey", "LLM_PRIMARY_API_KEY", "DEEPSEEK_API_KEY");
-    if (!k) throw new Error("LLM_PRIMARY_API_KEY (or legacy DEEPSEEK_API_KEY) not set");
-    return k;
+    if (k) return k;
+    if (/(^|\.)openai\.com/i.test(primaryBase())) {
+      const oa = process.env.OPENAI_API_KEY ?? process.env.OPENAI_EMBEDDING_KEY;
+      if (oa) return oa;
+    }
+    throw new Error("LLM_PRIMARY_API_KEY (or legacy DEEPSEEK_API_KEY) not set");
   }
   const k = readRunOrEnv("anthropicApiKey", "LLM_SENSITIVE_API_KEY", "ANTHROPIC_API_KEY");
   if (!k) throw new Error("LLM_SENSITIVE_API_KEY (or legacy ANTHROPIC_API_KEY) not set; required for high-sensitivity projects");
@@ -205,8 +209,12 @@ export function hasAnthropicKey(): boolean {
 }
 
 export function hasPrimaryKey(): boolean {
-  return !!(readRunOrEnv("llmPrimaryApiKey", "LLM_PRIMARY_API_KEY", "DEEPSEEK_API_KEY")
-    ?? readRunOrEnv("deepseekApiKey", "DEEPSEEK_API_KEY"));
+  if (readRunOrEnv("llmPrimaryApiKey", "LLM_PRIMARY_API_KEY", "DEEPSEEK_API_KEY")
+    ?? readRunOrEnv("deepseekApiKey", "DEEPSEEK_API_KEY")) return true;
+  if (/(^|\.)openai\.com/i.test(primaryBase())) {
+    return !!(process.env.OPENAI_API_KEY ?? process.env.OPENAI_EMBEDDING_KEY);
+  }
+  return false;
 }
 
 async function deepseekCompletion(req: ChatRequest, opts: { timeoutMs?: number; retries?: number }): Promise<ChatResponse> {

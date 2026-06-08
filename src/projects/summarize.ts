@@ -1,6 +1,8 @@
 import { chatCompletion, triageModel } from "../analyzer/llm";
+import { capabilitiesFromDeps, mergeCapabilityTags } from "./capabilities";
+import { parseTechSummaryDeps } from "../fetchers/stack-watch/registry";
 
-export const PROMPT_VERSION = "2";
+export const PROMPT_VERSION = "3";
 
 export const STALENESS_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -25,6 +27,8 @@ export type ProjectSummary = {
   purpose: string;
 
   keyCapabilities: string[];
+
+  capabilityTags: string[];
 
   currentTech: Record<string, string>;
 
@@ -89,11 +93,26 @@ Rules:
   directories in currentTech where they tell the matching system something
   precise (e.g. currentTech.images: "branded social cards rendered in
   lib/social/imageRenderer.ts").
+- capabilityTags are the most important field for matching. They are SHORT,
+  GitHub-searchable TECHNICAL capability terms — the tech the project uses or
+  needs, NOT its UI features and NOT its domain. 1-4 words each, in the
+  vocabulary real OSS repos use in their description/topics. Derive them from
+  the deps, imports, file tree, and configs — not just prose. Examples:
+    - a defense map UI that shows drone imagery and scores threats →
+      ["computer vision","geospatial mapping","satellite imagery",
+       "object detection","realtime streaming","Bayesian inference"]
+    - a crypto trading bot → ["crypto exchange","market data","backtesting",
+       "technical analysis","websockets","rate limiting"]
+  Each tag must be something you could paste into GitHub search and get
+  relevant libraries back. FORBIDDEN: the project's own name, domain words
+  ("defense","fintech"), UI features ("dashboard","map view"), and vague
+  terms ("data","api","backend"). If you only have generic tags, return fewer.
 
 Output JSON only. No prose before or after. Schema:
 {
   "purpose": "string (1 sentence + 2-4 sentence elaboration)",
   "keyCapabilities": ["3-8 short noun phrases"],
+  "capabilityTags": ["3-10 short GitHub-searchable tech capability terms"],
   "currentTech": { "web": "...", "scraping": "...", ... },
   "outcomeGoals": [
     { "statement": "...", "source": "user" | "inferred", "confidence": "high" | "medium" | "low" }
@@ -137,6 +156,7 @@ function coerceSummary(raw: unknown, model: string, sourceFiles: string[]): Proj
   return {
     purpose: typeof o.purpose === "string" ? o.purpose : "",
     keyCapabilities: Array.isArray(o.keyCapabilities) ? o.keyCapabilities.filter((s): s is string => typeof s === "string") : [],
+    capabilityTags: Array.isArray(o.capabilityTags) ? o.capabilityTags.filter((s): s is string => typeof s === "string") : [],
     currentTech: (o.currentTech && typeof o.currentTech === "object" && !Array.isArray(o.currentTech))
       ? Object.fromEntries(
           Object.entries(o.currentTech as Record<string, unknown>).filter(([, v]) => typeof v === "string"),
@@ -226,7 +246,10 @@ export async function generateProjectSummary(input: SummarizeInput): Promise<Pro
     console.warn(`[summarize] ${input.slug} returned non-JSON: ${(e as Error).message}; sample: ${text.slice(0, 200)}`);
     return null;
   }
-  return coerceSummary(parsed, model, sourceFiles);
+  const summary = coerceSummary(parsed, model, sourceFiles);
+  const depCaps = capabilitiesFromDeps(parseTechSummaryDeps(input.techSummary));
+  summary.capabilityTags = mergeCapabilityTags(summary.capabilityTags, depCaps);
+  return summary;
 }
 
 export function needsRegeneration(args: {

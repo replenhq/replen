@@ -495,7 +495,8 @@ async function refreshStaleProjectEmbeddings(runId: number, userId: number): Pro
 
     const contentHash = sha256Hex(text);
 
-    const facetLabels = selectFacetLabels(summary?.keyCapabilities ?? []);
+    const facetSource = (summary?.capabilityTags?.length ? summary.capabilityTags : summary?.keyCapabilities) ?? [];
+    const facetLabels = selectFacetLabels(facetSource);
     const facetHash = facetSetHash(facetLabels);
     let storedFacetHash: string | null = null;
     if (p.facetEmbeddings) {

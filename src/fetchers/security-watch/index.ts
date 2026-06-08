@@ -1,0 +1,198 @@
+import type { Fetcher, FetchedCandidate } from "../types";
+import { db, schema } from "../../db/client";
+import { and, eq } from "drizzle-orm";
+import type { DepEcosystem } from "../../projects/manifest-parser";
+import { parseTechSummaryDeps } from "../stack-watch/registry";
+
+const WINDOW_DAYS = Math.max(1, parseInt(process.env.REPLEN_SECURITY_WINDOW_DAYS ?? "180", 10) || 180);
+const MAX_DEPS = Math.max(1, parseInt(process.env.REPLEN_SECURITY_MAX_DEPS ?? "60", 10) || 60);
+const MAX_ADVISORIES = Math.max(1, parseInt(process.env.REPLEN_SECURITY_MAX ?? "12", 10) || 12);
+const MIN_SEVERITY = (process.env.REPLEN_SECURITY_MIN_SEVERITY ?? "HIGH").toUpperCase();
+const FETCH_CONCURRENCY = 6;
+const MAX_DETAIL_FETCHES = 80;
+
+const SEVERITY_RANK: Record<string, number> = { LOW: 1, MODERATE: 2, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
+
+export const securityWatchFetcher: Fetcher = {
+  name: "security-watch",
+  async run(ctx) {
+    if (!ctx?.userId) return [];
+    const userId = ctx.userId;
+
+    const projects = await db
+      .select({ techSummary: schema.projectProfiles.techSummary })
+      .from(schema.projectProfiles)
+      .where(and(
+        eq(schema.projectProfiles.userId, userId),
+        eq(schema.projectProfiles.included, true),
+        eq(schema.projectProfiles.active, true),
+      ));
+
+    const depEco = new Map<string, DepEcosystem>();
+    for (const p of projects) {
+      const eco = inferEcosystem(p.techSummary);
+      for (const name of parseTechSummaryDeps(p.techSummary)) {
+        if (!depEco.has(name)) depEco.set(name, eco);
+      }
+    }
+    if (depEco.size === 0) return [];
+
+    const deps = [...depEco.entries()].slice(0, MAX_DEPS);
+    const sinceMs = Date.now() - WINDOW_DAYS * 24 * 3600 * 1000;
+    const minRank = SEVERITY_RANK[MIN_SEVERITY] ?? 3;
+
+    const batched = await osvQueryBatch(deps.map(([name, eco]) => ({ name, ecosystem: osvEcosystem(eco) })));
+
+    const vulnToDep = new Map<string, string>();
+    for (let i = 0; i < deps.length; i++) {
+      const [depName] = deps[i];
+      for (const v of batched[i] ?? []) {
+        const modMs = v.modified ? Date.parse(v.modified) : NaN;
+        if (Number.isFinite(modMs) && modMs < sinceMs) continue;
+        if (!vulnToDep.has(v.id)) vulnToDep.set(v.id, depName);
+      }
+    }
+    if (vulnToDep.size === 0) {
+      console.log(`[security-watch] user=${userId} ${depEco.size} deps → 0 recent advisories`);
+      return [];
+    }
+
+    const ids = [...vulnToDep.keys()].slice(0, MAX_DETAIL_FETCHES);
+    const details = await mapWithConcurrency(ids, FETCH_CONCURRENCY, (id) => osvVuln(id).catch(() => null));
+
+    const out: FetchedCandidate[] = [];
+    for (const d of details) {
+      if (!d) continue;
+      const sev = severityOf(d);
+      if ((SEVERITY_RANK[sev] ?? 0) < minRank) continue;
+      const publishedMs = d.published ? Date.parse(d.published) : NaN;
+      const withinWindow = Number.isFinite(publishedMs) ? publishedMs >= sinceMs : true;
+      if (!withinWindow) continue;
+      const depName = vulnToDep.get(d.id)!;
+      const cve = (d.aliases ?? []).find((a) => /^CVE-/i.test(a)) ?? null;
+      const summary = (d.summary ?? d.details ?? "").trim().replace(/\s+/g, " ").slice(0, 100);
+      out.push({
+        source: `security-watch:${osvEcosystem(depEco.get(depName) ?? "npm")}`,
+        sourceItemId: d.id,
+        title: `${depName}: ${sev} advisory${cve ? ` (${cve})` : ""}${summary ? ` — ${summary}` : ""}`,
+        url: advisoryUrl(d),
+        githubUrl: null,
+        author: "security-watch",
+        score: SEVERITY_RANK[sev] ?? 0,
+        postedAt: Number.isFinite(publishedMs) ? new Date(publishedMs) : null,
+        raw: {
+          kind: "security-watch",
+          depName,
+          vulnId: d.id,
+          cve,
+          severity: sev,
+          summary,
+          notes: `${sev} security advisory affecting \`${depName}\`, a dependency this project uses${cve ? ` (${cve})` : ""}. ${summary}`,
+          url: advisoryUrl(d),
+        },
+        primaryLanguage: null,
+        topics: ["security-watch", depName.toLowerCase(), sev.toLowerCase(), ...(cve ? [cve.toLowerCase()] : [])],
+      });
+    }
+
+    out.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || ((b.postedAt?.getTime() ?? 0) - (a.postedAt?.getTime() ?? 0)));
+    const capped = out.slice(0, MAX_ADVISORIES);
+    console.log(`[security-watch] user=${userId} ${depEco.size} deps → ${vulnToDep.size} recent advisories → ${capped.length} surfaced (min ${MIN_SEVERITY})`);
+    return capped;
+  },
+};
+
+type OsvVulnRef = { id: string; modified?: string };
+type OsvVuln = {
+  id: string;
+  summary?: string;
+  details?: string;
+  aliases?: string[];
+  published?: string;
+  modified?: string;
+  severity?: Array<{ type?: string; score?: string }>;
+  references?: Array<{ type?: string; url?: string }>;
+  database_specific?: { severity?: string };
+};
+
+async function osvQueryBatch(pkgs: Array<{ name: string; ecosystem: string }>): Promise<OsvVulnRef[][]> {
+  const out: OsvVulnRef[][] = pkgs.map(() => []);
+  const CHUNK = 100;
+  for (let start = 0; start < pkgs.length; start += CHUNK) {
+    const slice = pkgs.slice(start, start + CHUNK);
+    try {
+      const res = await fetch("https://api.osv.dev/v1/querybatch", {
+        method: "POST",
+        headers: { "content-type": "application/json", "user-agent": "replen/security-watch" },
+        body: JSON.stringify({ queries: slice.map((p) => ({ package: { name: p.name, ecosystem: p.ecosystem } })) }),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as { results?: Array<{ vulns?: OsvVulnRef[] }> };
+      const results = json.results ?? [];
+      for (let i = 0; i < slice.length; i++) out[start + i] = results[i]?.vulns ?? [];
+    } catch {
+    }
+  }
+  return out;
+}
+
+async function osvVuln(id: string): Promise<OsvVuln | null> {
+  const res = await fetch(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`, {
+    headers: { "user-agent": "replen/security-watch", accept: "application/json" },
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as OsvVuln;
+}
+
+function severityOf(v: OsvVuln): string {
+  const ds = v.database_specific?.severity?.toUpperCase();
+  if (ds && SEVERITY_RANK[ds]) return ds === "MEDIUM" ? "MODERATE" : ds;
+  for (const s of v.severity ?? []) {
+    const n = parseFloat(s.score ?? "");
+    if (Number.isFinite(n)) {
+      if (n >= 9) return "CRITICAL";
+      if (n >= 7) return "HIGH";
+      if (n >= 4) return "MODERATE";
+      return "LOW";
+    }
+  }
+  return "UNKNOWN";
+}
+
+function advisoryUrl(v: OsvVuln): string {
+  const adv = v.references?.find((r) => (r.type ?? "").toUpperCase() === "ADVISORY" && r.url);
+  if (adv?.url) return adv.url;
+  const ghsa = v.references?.find((r) => /github\.com\/advisories\//i.test(r.url ?? ""))?.url;
+  if (ghsa) return ghsa;
+  return `https://osv.dev/vulnerability/${v.id}`;
+}
+
+function osvEcosystem(eco: DepEcosystem): string {
+  switch (eco) {
+    case "python": return "PyPI";
+    case "cargo": return "crates.io";
+    case "go": return "Go";
+    default: return "npm";
+  }
+}
+
+function inferEcosystem(techSummary: string | null): DepEcosystem {
+  const s = (techSummary ?? "").toLowerCase();
+  if (s.startsWith("python")) return "python";
+  if (s.startsWith("rust") || s.includes("cargo")) return "cargo";
+  if (s.startsWith("go ")) return "go";
+  return "npm";
+}
+
+async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}

@@ -1,7 +1,7 @@
 import { chatCompletion, triageModel } from "../analyzer/llm";
 import type { ProjectSummary } from "./summarize";
 
-export const VECTORS_PROMPT_VERSION = "3";
+export const VECTORS_PROMPT_VERSION = "4";
 
 export const VECTORS_STALENESS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -123,8 +123,12 @@ function coerceVectors(
   const o = (raw ?? {}) as Record<string, unknown>;
   const validOutcomeStatements = new Set(summary.outcomeGoals.map((g) => g.statement));
 
-  const vectorsRaw = Array.isArray(o.vectors) ? o.vectors : [];
   const vectors: SearchVector[] = [];
+
+  const capVec = capabilityVector(summary);
+  if (capVec) vectors.push(capVec);
+
+  const vectorsRaw = Array.isArray(o.vectors) ? o.vectors : [];
   for (const v of vectorsRaw) {
     if (vectors.length >= MAX_VECTORS) break;
     const vv = (v ?? {}) as Record<string, unknown>;
@@ -204,6 +208,28 @@ function normalize(s: string): string {
   return s.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+function capabilityVector(summary: ProjectSummary): SearchVector | null {
+  const terms = Array.from(
+    new Set(
+      (summary.capabilityTags ?? [])
+        .filter((t): t is string => typeof t === "string")
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2 && t.length <= 80)
+        .filter((t) => !isVaguePhrase(t))
+        .filter((t) => !isTooLong(t)),
+    ),
+  ).slice(0, MAX_TERMS_PER_VECTOR);
+  if (terms.length === 0) return null;
+  return {
+    outcome: "technical capabilities",
+    outcomeSource: "inferred",
+    outcomeConfidence: "high",
+    queryTerms: terms,
+    languageConstraint: null,
+    reasoning: "Searching for libraries that fill the project's technical capabilities (faceted matching).",
+  };
+}
+
 const VAGUE_PATTERNS = [
   /^ai (tools|libraries|frameworks)$/i,
   /^modern\b/i,
@@ -238,8 +264,9 @@ export async function generateSearchVectors(
     return confidenceFloor === "high" ? c === "high" : c === "high" || c === "medium";
   });
   if (!hasEligibleAtFloor) {
+    const capVec = capabilityVector(summary);
     return {
-      vectors: [],
+      vectors: capVec ? [capVec] : [],
       skippedLowConfidence: summary.outcomeGoals.map((g) => ({
         outcome: g.statement,
         confidence: (g.source === "user" ? "high" : g.confidence) as "medium" | "low",
