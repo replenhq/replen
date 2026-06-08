@@ -199,6 +199,7 @@ export const projectProfiles = sqliteTable(
     sensitivity: text("sensitivity").notNull().default("low"),
     llmProvider: text("llm_provider").notNull().default("auto"),
     githubFullName: text("github_full_name"),
+    productKey: text("product_key"),
     tags: text("tags"),
     fingerprintHash: text("fingerprint_hash"),
     embedding: text("embedding"),

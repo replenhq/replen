@@ -6,6 +6,7 @@ import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
 import { cosineSimilarity, parseStoredEmbedding, parseStoredFacetEmbeddings, type FacetEmbedding } from "@/lib/embeddings";
 import { catalogueMatches, adjacentMatches } from "@/catalogue/reader";
+import { deriveProductKey } from "@/projects/product-key";
 import { globalDemoteThresholds, isGloballyDemoted } from "@/lib/repo-quality";
 import { findSimilarProjectPromotions } from "@/lib/cross-user-promote";
 import { parseTechSummaryDeps } from "@/fetchers/stack-watch/registry";
@@ -231,6 +232,29 @@ export async function GET(req: Request) {
   const projectFacets: FacetEmbedding[] = scopedProject
     ? parseStoredFacetEmbeddings(scopedProject.facetEmbeddings ?? null)
     : [];
+  let productRepoCount = 1;
+  if (scopedProject) {
+    const productKey = scopedProject.productKey ?? deriveProductKey(scopedProject.githubFullName);
+    if (productKey) {
+      const siblings = await db
+        .select({ slug: schema.projectProfiles.slug, githubFullName: schema.projectProfiles.githubFullName, facetEmbeddings: schema.projectProfiles.facetEmbeddings, productKey: schema.projectProfiles.productKey })
+        .from(schema.projectProfiles)
+        .where(and(
+          eq(schema.projectProfiles.userId, auth.userId),
+          eq(schema.projectProfiles.active, true),
+          eq(schema.projectProfiles.included, true),
+        ));
+      for (const s of siblings) {
+        if (s.slug === scopedProject.slug) continue;
+        const sKey = s.productKey ?? deriveProductKey(s.githubFullName);
+        if (sKey !== productKey) continue;
+        productRepoCount++;
+        for (const f of parseStoredFacetEmbeddings(s.facetEmbeddings ?? null)) {
+          projectFacets.push({ ...f, repo: s.slug });
+        }
+      }
+    }
+  }
   const COMPETITOR_CENTROID = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_COMPETITOR_CENTROID ?? "0.5")));
   const FACET_LEAD = Math.max(0, parseFloat(process.env.REPLEN_FACET_LEAD ?? "0.04"));
   const ADJ_LO = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_ADJ_LO ?? "0.58")));
@@ -418,6 +442,7 @@ export async function GET(req: Request) {
     whyShortlisted: string;
     cosine: number | null;
     matchedFacet: string | null;
+    matchedRepo?: string | null;
     promoted: boolean;
     dependencyMatch: boolean;
     projectMatch: string | null;
@@ -561,14 +586,16 @@ export async function GET(req: Request) {
           const ageMo = m.ageDays != null ? Math.round(m.ageDays / 30) : null;
           const fit = m.matchedFacet ? `fits your ${m.matchedFacet} capability` : "semantic match";
           const pct = `${(m.cosine * 100).toFixed(0)}%`;
-          if (m.rising && ageMo != null) return `rising — ${fit}, ${ageMo}mo old (${pct})`;
-          return `catalogue: ${fit} (${pct})`;
+          const forRepo = m.matchedRepo && m.matchedRepo !== scopedProject.slug ? ` — for your \`${m.matchedRepo}\` repo` : "";
+          if (m.rising && ageMo != null) return `rising — ${fit}, ${ageMo}mo old (${pct})${forRepo}`;
+          return `catalogue: ${fit} (${pct})${forRepo}`;
         })(),
         cosine: m.cosine,
         matchedFacet: m.matchedFacet,
+        matchedRepo: m.matchedRepo && m.matchedRepo !== scopedProject.slug ? m.matchedRepo : null,
         promoted: false,
         dependencyMatch: false,
-        projectMatch: scopedProject.slug,
+        projectMatch: m.matchedRepo ?? scopedProject.slug,
       });
     }
   }
@@ -655,7 +682,8 @@ export async function GET(req: Request) {
       displayText = `By the way — \`${top.repo}\` could add ${top.matchedFacet} to this project (adjacent to what you already do)${topDesc}. ${candidatesOut.length} Replen suggestion${candidatesOut.length === 1 ? "" : "s"} for this repo — want me to take a look?`;
     } else if (top.matchedFacet) {
       const topDesc = top.description ? ` — ${top.description.slice(0, 70).replace(/\.$/, "")}` : "";
-      displayText = `By the way — \`${top.repo}\` could help with your ${top.matchedFacet}${topDesc}. ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
+      const forWhat = top.matchedRepo ? `your \`${top.matchedRepo}\` repo's ${top.matchedFacet}` : `your ${top.matchedFacet}`;
+      displayText = `By the way — \`${top.repo}\` could help with ${forWhat}${topDesc}. ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
     } else {
       const simStr = typeof top.cosine === "number" ? ` (~${Math.round(top.cosine * 100)}% match)` : "";
       const topDesc = top.description ? ` — ${top.description.slice(0, 80).replace(/\.$/, "")}` : "";
@@ -667,6 +695,7 @@ export async function GET(req: Request) {
     {
       filterMode,
       scopedTo: scopedProject ? `${scopedProject.slug} (${scopedProject.githubFullName})` : null,
+      productRepos: productRepoCount,
       days,
       windowReason,
       minCosine: applyFloor ? MIN_COSINE : null,
