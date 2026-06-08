@@ -7,7 +7,17 @@ import { sendDigestEmail } from "../email/send";
 import { sendHighRelevanceWebhook } from "../email/webhook";
 import { resolveUserConfig, type UserConfig } from "./user-config";
 import { beginUsageTracking, endUsageTracking, hasPrimaryKey, LlmQuotaError } from "../analyzer/llm";
-import { embed, projectEmbeddingText, serialiseEmbedding } from "../lib/embeddings";
+import {
+  embed,
+  embedBatch,
+  projectEmbeddingText,
+  serialiseEmbedding,
+  selectFacetLabels,
+  facetEmbeddingText,
+  serialiseFacetEmbeddings,
+  facetSetHash,
+  type FacetEmbedding,
+} from "../lib/embeddings";
 import { createHash } from "node:crypto";
 function sha256Hex(text: string): string {
   return createHash("sha256").update(text).digest("hex");
@@ -484,18 +494,49 @@ async function refreshStaleProjectEmbeddings(runId: number, userId: number): Pro
     if (!text) continue;
 
     const contentHash = sha256Hex(text);
-    if (p.embeddingContentHash === contentHash && p.embedding) continue;
 
-    const result = await embed(text);
-    if (!result) continue;
+    const facetLabels = selectFacetLabels(summary?.keyCapabilities ?? []);
+    const facetHash = facetSetHash(facetLabels);
+    let storedFacetHash: string | null = null;
+    if (p.facetEmbeddings) {
+      try { storedFacetHash = (JSON.parse(p.facetEmbeddings) as { hash?: string }).hash ?? null; } catch { }
+    }
+
+    const centroidStale = !(p.embeddingContentHash === contentHash && p.embedding);
+    const facetsStale = storedFacetHash !== facetHash;
+    if (!centroidStale && !facetsStale) continue;
+
+    const set: Partial<typeof schema.projectProfiles.$inferInsert> = { updatedAt: new Date() };
+
+    if (centroidStale) {
+      const result = await embed(text);
+      if (!result) continue;
+      set.embedding = serialiseEmbedding(result.vector);
+      set.embeddingContentHash = contentHash;
+      set.embeddingGeneratedAt = result.generatedAt;
+    }
+
+    if (facetsStale) {
+      if (facetLabels.length === 0) {
+        set.facetEmbeddings = serialiseFacetEmbeddings({ hash: facetHash, facets: [] });
+      } else {
+        const vecs = await embedBatch(facetLabels.map(facetEmbeddingText));
+        const facets: FacetEmbedding[] = [];
+        for (let i = 0; i < facetLabels.length; i++) {
+          const r = vecs[i];
+          if (r) facets.push({ label: facetLabels[i], vec: r.vector });
+        }
+        if (facets.length > 0) {
+          set.facetEmbeddings = serialiseFacetEmbeddings({ hash: facetHash, facets });
+        }
+      }
+    }
+
+    if (set.embedding === undefined && set.facetEmbeddings === undefined) continue;
+
     await db
       .update(schema.projectProfiles)
-      .set({
-        embedding: serialiseEmbedding(result.vector),
-        embeddingContentHash: contentHash,
-        embeddingGeneratedAt: result.generatedAt,
-        updatedAt: new Date(),
-      })
+      .set(set)
       .where(eq(schema.projectProfiles.id, p.id));
     regenerated++;
   }

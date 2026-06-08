@@ -5,6 +5,7 @@ import { startPipelineForUser } from "@/scheduler/run-once";
 import { authenticate, corsHeaders } from "../_auth";
 
 const MIN_RUN_GAP_MS = 60_000;
+const STALE_RUN_MS = 10 * 60_000;
 
 export async function POST(req: Request) {
   const auth = await authenticate(req);
@@ -16,10 +17,18 @@ export async function POST(req: Request) {
     .where(and(eq(schema.digestRuns.userId, auth.userId), isNull(schema.digestRuns.finishedAt)))
     .get();
   if (inFlight) {
-    return NextResponse.json(
-      { ok: false, status: "in_flight", runId: inFlight.id, startedAt: inFlight.startedAt, reason: "a run is already in flight" },
-      { status: 409, headers: corsHeaders },
-    );
+    const startedMs = inFlight.startedAt?.getTime() ?? 0;
+    if (startedMs && Date.now() - startedMs < STALE_RUN_MS) {
+      return NextResponse.json(
+        { ok: false, status: "in_flight", runId: inFlight.id, startedAt: inFlight.startedAt, reason: "a run is already in flight" },
+        { status: 409, headers: corsHeaders },
+      );
+    }
+    await db
+      .update(schema.digestRuns)
+      .set({ finishedAt: new Date() })
+      .where(eq(schema.digestRuns.id, inFlight.id));
+    console.warn(`[run-now] finalised stale in-flight run ${inFlight.id} (started ${inFlight.startedAt?.toISOString() ?? "?"})`);
   }
 
   const cutoff = new Date(Date.now() - MIN_RUN_GAP_MS);

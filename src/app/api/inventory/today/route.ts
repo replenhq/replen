@@ -4,7 +4,7 @@ import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { authenticate, corsHeaders } from "../../mcp/_auth";
 import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
-import { cosineSimilarity, parseStoredEmbedding } from "@/lib/embeddings";
+import { cosineSimilarity, parseStoredEmbedding, parseStoredFacetEmbeddings, type FacetEmbedding } from "@/lib/embeddings";
 import { globalDemoteThresholds, isGloballyDemoted } from "@/lib/repo-quality";
 import { findSimilarProjectPromotions } from "@/lib/cross-user-promote";
 import { parseTechSummaryDeps } from "@/fetchers/stack-watch/registry";
@@ -20,23 +20,13 @@ export async function GET(req: Request) {
   const repoFilter = url.searchParams.get("repo")?.trim().toLowerCase() || null;
 
   const FIRSTRUN_DAYS = Math.min(365, Math.max(1, parseInt(process.env.REPLEN_FIRSTRUN_DAYS ?? "180", 10) || 180));
-  const STEADY_DAYS = Math.min(90, Math.max(1, parseInt(process.env.REPLEN_STEADY_DAYS ?? "7", 10) || 7));
+  const STEADY_DAYS = Math.min(120, Math.max(1, parseInt(process.env.REPLEN_STEADY_DAYS ?? "30", 10) || 30));
   const explicitDays = url.searchParams.get("days");
-  let days: number;
-  let windowReason: string;
-  if (explicitDays !== null && explicitDays.trim() !== "") {
-    days = Math.min(365, Math.max(1, parseInt(explicitDays, 10) || STEADY_DAYS));
-    windowReason = "explicit";
-  } else {
-    const prior = await db
-      .select({ id: schema.userMatchState.id })
-      .from(schema.userMatchState)
-      .where(eq(schema.userMatchState.userId, auth.userId))
-      .limit(1);
-    const firstRun = prior.length === 0;
-    days = firstRun ? FIRSTRUN_DAYS : STEADY_DAYS;
-    windowReason = firstRun ? "first-run" : "steady";
-  }
+  const hasExplicitDays = explicitDays !== null && explicitDays.trim() !== "";
+  let days = hasExplicitDays
+    ? Math.min(365, Math.max(1, parseInt(explicitDays!, 10) || STEADY_DAYS))
+    : STEADY_DAYS;
+  let windowReason = hasExplicitDays ? "explicit" : "steady";
 
   const filterMode = (auth.settings.filterMode ?? "tags") as "zero-knowledge" | "tags" | "fingerprint";
 
@@ -92,6 +82,26 @@ export async function GET(req: Request) {
         { headers: corsHeaders },
       );
     }
+  }
+
+  if (!hasExplicitDays) {
+    const priorRows = scopedProjectId
+      ? await db
+          .select({ id: schema.userMatchState.id })
+          .from(schema.userMatchState)
+          .where(and(
+            eq(schema.userMatchState.userId, auth.userId),
+            eq(schema.userMatchState.projectId, scopedProjectId),
+          ))
+          .limit(1)
+      : await db
+          .select({ id: schema.userMatchState.id })
+          .from(schema.userMatchState)
+          .where(eq(schema.userMatchState.userId, auth.userId))
+          .limit(1);
+    const firstRun = priorRows.length === 0;
+    days = firstRun ? FIRSTRUN_DAYS : STEADY_DAYS;
+    windowReason = firstRun ? (scopedProjectId ? "first-run-project" : "first-run") : "steady";
   }
 
   let userTagSet = new Set<string>();
@@ -217,6 +227,12 @@ export async function GET(req: Request) {
     ? parseStoredEmbedding(scopedProject.embedding ?? null)
     : null;
 
+  const projectFacets: FacetEmbedding[] = scopedProject
+    ? parseStoredFacetEmbeddings(scopedProject.facetEmbeddings ?? null)
+    : [];
+  const COMPETITOR_CENTROID = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_COMPETITOR_CENTROID ?? "0.5")));
+  const FACET_LEAD = Math.max(0, parseFloat(process.env.REPLEN_FACET_LEAD ?? "0.04"));
+
   const MIN_COSINE = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_MIN_COSINE ?? "0.48")));
   const applyFloor = !!scopedProject && filterMode !== "zero-knowledge";
 
@@ -226,6 +242,7 @@ export async function GET(req: Request) {
     whyShortlisted: string;
     relevance: number;
     cosine: number | null;
+    matchedFacet: string | null;
     depMatch: boolean;
   };
   const filtered: ScoredRow[] = [];
@@ -256,13 +273,36 @@ export async function GET(req: Request) {
     }
 
     let cosine: number | null = null;
+    let centroidCos: number | null = null;
+    let matchedFacet: string | null = null;
+    let facetLeadsCentroid = false;
     if (projectEmbedding) {
       const candEmbedding = parseStoredEmbedding(c.embedding ?? null);
       if (candEmbedding) {
-        const sim = cosineSimilarity(projectEmbedding, candEmbedding);
-        if (Number.isFinite(sim)) {
-          cosine = sim;
-          reasons.push(`semantic similarity: ${(sim * 100).toFixed(0)}%`);
+        const cSim = cosineSimilarity(projectEmbedding, candEmbedding);
+        if (Number.isFinite(cSim)) centroidCos = cSim;
+
+        let bestFacetCos = -Infinity;
+        let bestFacetLabel: string | null = null;
+        for (const f of projectFacets) {
+          const fSim = cosineSimilarity(f.vec, candEmbedding);
+          if (Number.isFinite(fSim) && fSim > bestFacetCos) {
+            bestFacetCos = fSim;
+            bestFacetLabel = f.label;
+          }
+        }
+
+        const cVal = centroidCos ?? -Infinity;
+        const best = Math.max(cVal, bestFacetCos);
+        facetLeadsCentroid = Number.isFinite(bestFacetCos) && bestFacetCos >= cVal + FACET_LEAD;
+        if (Number.isFinite(best)) {
+          cosine = best;
+          if (bestFacetLabel !== null && bestFacetCos >= cVal) {
+            matchedFacet = bestFacetLabel;
+            reasons.push(`fits your ${bestFacetLabel} capability: ${(bestFacetCos * 100).toFixed(0)}%`);
+          } else {
+            reasons.push(`semantic similarity: ${(best * 100).toFixed(0)}%`);
+          }
         }
       }
     }
@@ -290,11 +330,24 @@ export async function GET(req: Request) {
       if (!clears) continue;
     }
 
+    if (
+      applyFloor &&
+      !depMatch &&
+      projectFacets.length > 0 &&
+      (c.repoShape as string | null) === "app" &&
+      centroidCos !== null &&
+      centroidCos >= COMPETITOR_CENTROID &&
+      !facetLeadsCentroid
+    ) {
+      continue;
+    }
+
     filtered.push({
       ...c,
       whyShortlisted: reasons.join("; ") || "candidate eligible",
       relevance,
       cosine,
+      matchedFacet,
       depMatch,
     });
   }
@@ -357,6 +410,7 @@ export async function GET(req: Request) {
     pushedAt: string | null;
     whyShortlisted: string;
     cosine: number | null;
+    matchedFacet: string | null;
     promoted: boolean;
     dependencyMatch: boolean;
     projectMatch: string | null;
@@ -379,6 +433,7 @@ export async function GET(req: Request) {
     pushedAt: r!.pushedAt?.toISOString() ?? null,
     whyShortlisted: c.whyShortlisted,
     cosine: c.cosine as number | null,
+    matchedFacet: c.matchedFacet,
     promoted: false,
     dependencyMatch: c.depMatch,
     projectMatch: scopedProject?.slug ?? null,
@@ -419,6 +474,7 @@ export async function GET(req: Request) {
       pushedAt: null,
       whyShortlisted: c.whyShortlisted,
       cosine: c.cosine as number | null,
+      matchedFacet: null,
       promoted: false,
       dependencyMatch: c.depMatch,
       projectMatch: scopedProject?.slug ?? null,
@@ -451,6 +507,7 @@ export async function GET(req: Request) {
       pushedAt: p.pushedAt,
       whyShortlisted: p.whyShortlisted,
       cosine: p.cosine as number | null,
+      matchedFacet: null,
       promoted: true,
       dependencyMatch: false,
       projectMatch: scopedProject?.slug ?? null,
@@ -481,6 +538,9 @@ export async function GET(req: Request) {
         ? `an upstream you depend on needs attention — ${top.title}`
         : `a dependency you use just shipped — ${top.title}`;
       displayText = `By the way — ${lead}. ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
+    } else if (top.matchedFacet) {
+      const topDesc = top.description ? ` — ${top.description.slice(0, 70).replace(/\.$/, "")}` : "";
+      displayText = `By the way — \`${top.repo}\` could help with your ${top.matchedFacet}${topDesc}. ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
     } else {
       const simStr = typeof top.cosine === "number" ? ` (~${Math.round(top.cosine * 100)}% match)` : "";
       const topDesc = top.description ? ` — ${top.description.slice(0, 80).replace(/\.$/, "")}` : "";

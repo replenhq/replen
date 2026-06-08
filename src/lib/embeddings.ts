@@ -167,6 +167,64 @@ export function projectEmbeddingText(input: {
   return parts.join(". ");
 }
 
+export type FacetEmbedding = { label: string; vec: number[] };
+export type StoredFacetEmbeddings = { hash: string; facets: FacetEmbedding[] };
+
+const GENERIC_FACETS = new Set([
+  "api", "apis", "web", "webapp", "app", "application", "ui", "ux", "frontend",
+  "front-end", "backend", "back-end", "fullstack", "full-stack", "database",
+  "data", "cli", "tooling", "testing", "logging", "auth", "authentication",
+  "devops", "ci/cd", "infrastructure", "deployment", "monitoring", "analytics",
+]);
+
+export function selectFacetLabels(labels: Array<string | null | undefined>, cap = 8): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of labels) {
+    if (typeof raw !== "string") continue;
+    const label = raw.trim();
+    const key = label.toLowerCase();
+    if (label.length < 4) continue;
+    if (GENERIC_FACETS.has(key)) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(label);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+export function facetEmbeddingText(label: string): string {
+  return `Capability: ${label.trim()}`;
+}
+
+export function serialiseFacetEmbeddings(v: StoredFacetEmbeddings): string {
+  return JSON.stringify(v);
+}
+
+export function parseStoredFacetEmbeddings(raw: string | null | undefined): FacetEmbedding[] {
+  if (!raw) return [];
+  try {
+    const o = JSON.parse(raw) as Partial<StoredFacetEmbeddings>;
+    if (!o || !Array.isArray(o.facets)) return [];
+    return o.facets.filter(
+      (f): f is FacetEmbedding =>
+        !!f &&
+        typeof f.label === "string" &&
+        Array.isArray(f.vec) &&
+        f.vec.length === DIMS &&
+        f.vec.every((n) => typeof n === "number"),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export const FACET_SCHEME_VERSION = "1";
+export function facetSetHash(labels: string[]): string {
+  return sha256(`${FACET_SCHEME_VERSION}:${labels.map((l) => l.toLowerCase()).join("|")}`);
+}
+
 function truncateToLimit(text: string): string {
   if (!text) return "";
   if (text.length <= MAX_INPUT_LENGTH) return text;
