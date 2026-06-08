@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { installSkills } from "./skill-install.js";
 
@@ -181,8 +182,18 @@ function backupIfExists(path: string): void {
   writeFileSync(backup, readFileSync(path));
 }
 
-const HOOK_COMMAND = "npx --quiet replen check-new --hook";
-const HOOK_MARKER = "replen check-new --hook";
+const HOOK_COMMAND = `npx --quiet replen@${cliVersion()} check-new --hook`;
+const HOOK_MARKER = "check-new --hook";
+
+function cliVersion(): string {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const pkg = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")) as { version?: string };
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "latest";
+  } catch {
+    return "latest";
+  }
+}
 
 type HookEntry = {
   matcher?: string;
