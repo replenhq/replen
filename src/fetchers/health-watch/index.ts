@@ -12,6 +12,8 @@ const MAX_ISSUE_REPOS = Math.max(0, parseInt(process.env.REPLEN_HEALTH_ISSUE_REP
 const ISSUE_REACTION_MIN = Math.max(1, parseInt(process.env.REPLEN_HEALTH_ISSUE_REACTIONS ?? "10", 10) || 10);
 const ISSUE_WINDOW_DAYS = Math.max(1, parseInt(process.env.REPLEN_HEALTH_ISSUE_WINDOW_DAYS ?? "60", 10) || 60);
 const PROBE_CONCURRENCY = 5;
+const SURFACE_STALE = process.env.REPLEN_HEALTH_SURFACE_STALE === "1";
+const DEAD_STAR_CEILING = Math.max(0, parseInt(process.env.REPLEN_HEALTH_DEAD_STAR_CEILING ?? "5000", 10) || 5000);
 
 export const healthWatchFetcher: Fetcher = {
   name: "health-watch",
@@ -52,7 +54,11 @@ export const healthWatchFetcher: Fetcher = {
     for (const h of health) {
       if (!h) continue;
       if (h.githubFullName) resolvedRepos.push({ depName: h.depName, repo: h.githubFullName });
-      if (h.verdict === "stale" || h.verdict === "dead" || h.verdict === "archived") {
+      const surfaceVerdict =
+        h.verdict === "archived" ||
+        (h.verdict === "dead" && (h.stars ?? 0) < DEAD_STAR_CEILING) ||
+        (h.verdict === "stale" && SURFACE_STALE);
+      if (surfaceVerdict) {
         out.push({
           source: `health-watch:dep-${h.verdict}`,
           sourceItemId: `${h.depName}-${h.verdict}`,
