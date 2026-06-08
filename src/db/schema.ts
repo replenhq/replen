@@ -509,4 +509,5 @@ export const catalogueCapabilities = sqliteTable("catalogue_capabilities", {
   label: text("label").primaryKey(),
   lastRefreshedAt: integer("last_refreshed_at", { mode: "timestamp" }).notNull(),
   repoCount: integer("repo_count").notNull().default(0),
+  embedding: text("embedding"),
 });

@@ -9,16 +9,11 @@ import { resolveUserConfig, type UserConfig } from "./user-config";
 import { beginUsageTracking, endUsageTracking, hasPrimaryKey, LlmQuotaError } from "../analyzer/llm";
 import {
   embed,
-  embedBatch,
   projectEmbeddingText,
   serialiseEmbedding,
-  selectFacetLabels,
-  facetEmbeddingText,
   serialiseFacetEmbeddings,
-  facetSetHash,
-  type FacetEmbedding,
 } from "../lib/embeddings";
-import { extractDocSections } from "../projects/doc-sections";
+import { facetInputsFor, embedFacets } from "../projects/facets";
 import { refreshCatalogue } from "../catalogue/builder";
 import { createHash } from "node:crypto";
 function sha256Hex(text: string): string {
@@ -501,24 +496,12 @@ async function refreshStaleProjectEmbeddings(runId: number, userId: number): Pro
 
     const contentHash = sha256Hex(text);
 
-    const facetSource = (summary?.capabilityTags?.length ? summary.capabilityTags : summary?.keyCapabilities) ?? [];
-    const capLabels = selectFacetLabels(facetSource);
-    const sections = extractDocSections(p.readmeMd, p.claudeMd);
-    const facetInputs: Array<{ label: string; text: string }> = [];
-    const seenFacet = new Set<string>();
-    for (const l of capLabels) {
-      const k = l.toLowerCase();
-      if (seenFacet.has(k)) continue;
-      seenFacet.add(k);
-      facetInputs.push({ label: l, text: facetEmbeddingText(l) });
-    }
-    for (const s of sections) {
-      const k = s.label.toLowerCase();
-      if (seenFacet.has(k)) continue;
-      seenFacet.add(k);
-      facetInputs.push({ label: s.label, text: s.text });
-    }
-    const facetHash = facetSetHash(facetInputs.map((f) => `${f.label}::${f.text}`));
+    const { hash: facetHash, inputs: facetInputs } = facetInputsFor({
+      capabilityTags: summary?.capabilityTags,
+      keyCapabilities: summary?.keyCapabilities,
+      readmeMd: p.readmeMd,
+      claudeMd: p.claudeMd,
+    });
     let storedFacetHash: string | null = null;
     if (p.facetEmbeddings) {
       try { storedFacetHash = (JSON.parse(p.facetEmbeddings) as { hash?: string }).hash ?? null; } catch { }
@@ -542,12 +525,7 @@ async function refreshStaleProjectEmbeddings(runId: number, userId: number): Pro
       if (facetInputs.length === 0) {
         set.facetEmbeddings = serialiseFacetEmbeddings({ hash: facetHash, facets: [] });
       } else {
-        const vecs = await embedBatch(facetInputs.map((f) => f.text));
-        const facets: FacetEmbedding[] = [];
-        for (let i = 0; i < facetInputs.length; i++) {
-          const r = vecs[i];
-          if (r) facets.push({ label: facetInputs[i].label, vec: r.vector });
-        }
+        const facets = await embedFacets(facetInputs);
         if (facets.length > 0) {
           set.facetEmbeddings = serialiseFacetEmbeddings({ hash: facetHash, facets });
         }
