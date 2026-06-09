@@ -72,7 +72,7 @@ export async function POST(req: Request) {
   }
   summary.capabilityTags = merged;
 
-  const { hash, inputs } = facetInputsFor({ capabilityTags: merged, readmeMd: project.readmeMd, claudeMd: project.claudeMd });
+  const { hash, inputs } = facetInputsFor({ capabilityTags: merged, readmeMd: project.readmeMd, claudeMd: project.claudeMd, projectName: project.name ?? project.slug });
   const facets = inputs.length > 0 ? await embedFacets(inputs) : [];
 
   await db.update(schema.projectProfiles).set({
