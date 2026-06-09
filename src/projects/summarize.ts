@@ -1,8 +1,9 @@
 import { chatCompletion, triageModel } from "../analyzer/llm";
 import { capabilitiesFromDeps, mergeCapabilityTags } from "./capabilities";
 import { parseTechSummaryDeps } from "../fetchers/stack-watch/registry";
+import { coerceModalities, inferCapabilityModality, type CapabilitySpec } from "./modality";
 
-export const PROMPT_VERSION = "5";
+export const PROMPT_VERSION = "6";
 
 export const STALENESS_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -30,6 +31,8 @@ export type ProjectSummary = {
 
   capabilityTags: string[];
 
+  capabilities: CapabilitySpec[];
+
   currentTech: Record<string, string>;
 
   outcomeGoals: OutcomeGoal[];
@@ -53,6 +56,7 @@ export type SummarizeInput = {
   readmeMd: string | null;
   claudeMd: string | null;
   techSummary: string | null;
+  agentReport?: string | null;
   shape: import("./loader").ProjectShape | null;
 };
 
@@ -119,12 +123,29 @@ Rules:
   Configuration"). Those describe HOW the project is developed, not what it
   DOES — ignore them even when CLAUDE.md / AGENTS.md / GEMINI.md mention them.
   Be specific and thorough about the project's REAL technical work, not generic.
+- "capabilities" is the GROUNDED form of capabilityTags — emit one object per
+  tag. Each has:
+    - "tag": the same short GitHub-searchable term.
+    - "descriptor": one grounded sentence that disambiguates it — WHAT DATA it
+      operates on, the SPECIFIC task, and any key constraint. This is critical:
+      "anomaly detection" is ambiguous (images? telemetry?), but "rule-based
+      anomaly detection over drone telemetry time-series — link-loss, GPS-drop,
+      battery-sag; no ML" is not. Ground it in the file tree / configs / deps,
+      not marketing. Avoid the project's domain words; describe the tech.
+    - "modality": the data modality this capability operates on, as an array from
+      EXACTLY this set: ["image","video","timeseries","tabular","text","audio",
+      "geospatial","graph","3d","code","network"]. Use [] only if genuinely
+      none apply. A satellite-imagery segmenter is ["image","geospatial"]; a
+      telemetry detector is ["timeseries"]; a recsys is ["tabular"].
 
 Output JSON only. No prose before or after. Schema:
 {
   "purpose": "string (1 sentence + 2-4 sentence elaboration)",
   "keyCapabilities": ["3-8 short noun phrases"],
   "capabilityTags": ["3-10 short GitHub-searchable tech capability terms"],
+  "capabilities": [
+    { "tag": "...", "descriptor": "grounded one-liner", "modality": ["image", ...] }
+  ],
   "currentTech": { "web": "...", "scraping": "...", ... },
   "outcomeGoals": [
     { "statement": "...", "source": "user" | "inferred", "confidence": "high" | "medium" | "low" }
@@ -143,6 +164,8 @@ function buildUserPrompt(input: SummarizeInput): string {
   const claudeMd = (input.claudeMd ?? "").slice(0, PER_FILE_CHARS);
   const readmeMd = (input.readmeMd ?? "").slice(0, PER_FILE_CHARS);
   const techSummary = (input.techSummary ?? "").slice(0, 2000);
+  const agentReport = (input.agentReport ?? "").slice(0, PER_FILE_CHARS);
+  if (agentReport) parts.push(`\n--- Agent project report (GROUND TRUTH — the user's coding agent's code-read understanding; weight this highest) ---\n${agentReport}`);
   if (claudeMd) parts.push(`\n--- CLAUDE.md ---\n${claudeMd}`);
   if (readmeMd) parts.push(`\n--- README.md ---\n${readmeMd}`);
   if (techSummary) parts.push(`\n--- techSummary (manifest digest) ---\n${techSummary}`);
@@ -169,6 +192,18 @@ function coerceSummary(raw: unknown, model: string, sourceFiles: string[]): Proj
     purpose: typeof o.purpose === "string" ? o.purpose : "",
     keyCapabilities: Array.isArray(o.keyCapabilities) ? o.keyCapabilities.filter((s): s is string => typeof s === "string") : [],
     capabilityTags: Array.isArray(o.capabilityTags) ? o.capabilityTags.filter((s): s is string => typeof s === "string") : [],
+    capabilities: Array.isArray(o.capabilities)
+      ? o.capabilities
+          .map((c) => {
+            const cc = (c ?? {}) as Record<string, unknown>;
+            const tag = typeof cc.tag === "string" ? cc.tag.trim() : null;
+            if (!tag) return null;
+            const descriptor = typeof cc.descriptor === "string" ? cc.descriptor.trim() : "";
+            const modality = coerceModalities(cc.modality);
+            return { tag, descriptor, modality: modality.length ? modality : inferCapabilityModality(tag, descriptor), provenance: "inferred" } as CapabilitySpec;
+          })
+          .filter((c): c is CapabilitySpec => c !== null)
+      : [],
     currentTech: (o.currentTech && typeof o.currentTech === "object" && !Array.isArray(o.currentTech))
       ? Object.fromEntries(
           Object.entries(o.currentTech as Record<string, unknown>).filter(([, v]) => typeof v === "string"),
@@ -227,10 +262,11 @@ function coerceSummary(raw: unknown, model: string, sourceFiles: string[]): Proj
 }
 
 export async function generateProjectSummary(input: SummarizeInput): Promise<ProjectSummary | null> {
-  if (!input.claudeMd && !input.readmeMd && !input.techSummary) {
+  if (!input.claudeMd && !input.readmeMd && !input.techSummary && !input.agentReport) {
     return null;
   }
   const sourceFiles = [
+    input.agentReport ? "agentReport" : null,
     input.claudeMd ? "CLAUDE.md" : null,
     input.readmeMd ? "README.md" : null,
     input.techSummary ? "techSummary" : null,
@@ -261,7 +297,30 @@ export async function generateProjectSummary(input: SummarizeInput): Promise<Pro
   const summary = coerceSummary(parsed, model, sourceFiles);
   const depCaps = capabilitiesFromDeps(parseTechSummaryDeps(input.techSummary));
   summary.capabilityTags = mergeCapabilityTags(summary.capabilityTags, depCaps);
+  summary.capabilities = reconcileCapabilities(summary.capabilityTags, summary.capabilities);
   return summary;
+}
+
+export function reconcileCapabilities(tags: string[], specs: CapabilitySpec[]): CapabilitySpec[] {
+  const byTag = new Map<string, CapabilitySpec>();
+  for (const s of specs) {
+    const k = s.tag.trim().toLowerCase();
+    if (k && !byTag.has(k)) byTag.set(k, s);
+  }
+  const out: CapabilitySpec[] = [];
+  const seen = new Set<string>();
+  for (const tag of tags) {
+    const k = tag.trim().toLowerCase();
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    const s = byTag.get(k);
+    if (s) {
+      out.push({ tag, descriptor: s.descriptor, modality: s.modality.length ? s.modality : inferCapabilityModality(tag, s.descriptor), provenance: s.provenance ?? (s.descriptor ? "grounded" : "inferred") });
+    } else {
+      out.push({ tag, descriptor: "", modality: inferCapabilityModality(tag), provenance: "extracted" });
+    }
+  }
+  return out;
 }
 
 export function needsRegeneration(args: {

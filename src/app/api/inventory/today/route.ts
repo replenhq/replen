@@ -7,6 +7,7 @@ import type { RepoShape } from "@/fetchers/repo-shape";
 import { cosineSimilarity, parseStoredEmbedding, parseStoredFacetEmbeddings, type FacetEmbedding } from "@/lib/embeddings";
 import { catalogueMatches, adjacentMatches } from "@/catalogue/reader";
 import { deriveProductKey } from "@/projects/product-key";
+import { isNoiseFacetLabel } from "@/projects/doc-sections";
 import { globalDemoteThresholds, isGloballyDemoted } from "@/lib/repo-quality";
 import { findSimilarProjectPromotions } from "@/lib/cross-user-promote";
 import { parseTechSummaryDeps, vendorForDep } from "@/fetchers/stack-watch/registry";
@@ -234,6 +235,17 @@ export async function GET(req: Request) {
     : [];
   let productRepoCount = 1;
   const productDeps = new Set<string>(parseTechSummaryDeps(scopedProject?.techSummary ?? null));
+  const normName = (s: string) => s.toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  const dropFacetNorms = new Set<string>();
+  const addDropName = (s?: string | null) => {
+    if (!s) return;
+    const n = normName(s);
+    if (!n) return;
+    dropFacetNorms.add(n);
+    dropFacetNorms.add(n.replace(/\s+(web|app|api|ui|frontend|backend|server|client|cli|core|service|mobile|cv|edge|infra|engine)$/i, "").trim());
+  };
+  addDropName(scopedProject?.name);
+  addDropName(scopedProject?.slug);
   if (scopedProject) {
     const productKey = scopedProject.productKey ?? deriveProductKey(scopedProject.githubFullName);
     if (productKey) {
@@ -254,13 +266,22 @@ export async function GET(req: Request) {
           projectFacets.push({ ...f, repo: s.slug });
         }
         for (const d of parseTechSummaryDeps(s.techSummary)) productDeps.add(d);
+        addDropName(s.slug);
+        addDropName(s.githubFullName?.split("/")[1] ?? null);
       }
     }
   }
+  for (let i = projectFacets.length - 1; i >= 0; i--) {
+    const label = projectFacets[i].label;
+    if (isNoiseFacetLabel(label) || dropFacetNorms.has(normName(label))) projectFacets.splice(i, 1);
+  }
   const knownRepoFullNames = new Set<string>();
+  const coveredFacets = new Set<string>();
+  const normLabel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
   for (const d of productDeps) {
+    coveredFacets.add(normLabel(d));
     const v = vendorForDep(d);
-    if (v) knownRepoFullNames.add(v.githubRepo.toLowerCase());
+    if (v) { knownRepoFullNames.add(v.githubRepo.toLowerCase()); coveredFacets.add(normLabel(v.name)); }
   }
   const COMPETITOR_CENTROID = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_COMPETITOR_CENTROID ?? "0.5")));
   const FACET_LEAD = Math.max(0, parseFloat(process.env.REPLEN_FACET_LEAD ?? "0.04"));
@@ -457,6 +478,7 @@ export async function GET(req: Request) {
     whyShortlisted: string;
     cosine: number | null;
     matchedFacet: string | null;
+    matchedProvenance?: import("@/projects/modality").Provenance | null;
     matchedRepo?: string | null;
     promoted: boolean;
     dependencyMatch: boolean;
@@ -584,6 +606,7 @@ export async function GET(req: Request) {
       excludeFullNames: alreadyShown,
       projectLanguages,
       knownDeps: productDeps,
+      coveredFacets,
       limit,
     });
     const resolved = await Promise.all(matches.map(async (m) => {
@@ -618,6 +641,7 @@ export async function GET(req: Request) {
         })(),
         cosine: m.cosine,
         matchedFacet: m.matchedFacet,
+        matchedProvenance: m.matchedProvenance,
         matchedRepo: m.matchedRepo && m.matchedRepo !== scopedProject.slug ? m.matchedRepo : null,
         promoted: false,
         dependencyMatch: false,
@@ -654,6 +678,7 @@ export async function GET(req: Request) {
     const adj = await adjacentMatches({
       projectFacets,
       ownedCapabilities: ownedCaps,
+      projectLanguages,
       excludeFullNames: shownNames,
       adjLo: ADJ_LO,
       adjHi: ADJ_HI,

@@ -6,9 +6,12 @@ import { capabilitiesFromDeps, mergeCapabilityTags } from "@/projects/capabiliti
 import { parseTechSummaryDeps } from "@/fetchers/stack-watch/registry";
 import { facetInputsFor, embedFacets } from "@/projects/facets";
 import { serialiseFacetEmbeddings } from "@/lib/embeddings";
-import { PROMPT_VERSION, type ProjectSummary } from "@/projects/summarize";
+import { PROMPT_VERSION, reconcileCapabilities, type ProjectSummary } from "@/projects/summarize";
+import { coerceModalities, inferCapabilityModality, type CapabilitySpec } from "@/projects/modality";
 
-type Body = { repo?: string; repoId?: number; capabilities?: unknown };
+type Body = { repo?: string; repoId?: number; capabilities?: unknown; report?: unknown };
+
+const MAX_REPORT_CHARS = 24_000;
 
 export async function POST(req: Request) {
   const auth = await authenticate(req);
@@ -21,9 +24,24 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "invalid JSON" }, { status: 400, headers: corsHeaders });
   }
   if (!Array.isArray(body.capabilities)) {
-    return NextResponse.json({ error: "capabilities must be an array of strings" }, { status: 400, headers: corsHeaders });
+    return NextResponse.json({ error: "capabilities must be an array (of strings, or {tag, descriptor, modality} objects)" }, { status: 400, headers: corsHeaders });
   }
-  const agentCaps = body.capabilities.filter((c): c is string => typeof c === "string");
+  const agentSpecs: CapabilitySpec[] = [];
+  const agentTags: string[] = [];
+  for (const c of body.capabilities) {
+    if (typeof c === "string") {
+      const tag = c.trim();
+      if (tag) { agentTags.push(tag); agentSpecs.push({ tag, descriptor: "", modality: inferCapabilityModality(tag), provenance: "grounded" }); }
+    } else if (c && typeof c === "object" && typeof (c as Record<string, unknown>).tag === "string") {
+      const cc = c as Record<string, unknown>;
+      const tag = (cc.tag as string).trim();
+      if (!tag) continue;
+      const descriptor = typeof cc.descriptor === "string" ? cc.descriptor.trim() : "";
+      const modality = coerceModalities(cc.modality);
+      agentTags.push(tag);
+      agentSpecs.push({ tag, descriptor, modality: modality.length ? modality : inferCapabilityModality(tag, descriptor), provenance: "grounded" });
+    }
+  }
 
   let project: typeof schema.projectProfiles.$inferSelect | null = null;
   if (typeof body.repoId === "number") {
@@ -53,10 +71,11 @@ export async function POST(req: Request) {
     );
   }
 
-  const merged = mergeCapabilityTags(agentCaps, capabilitiesFromDeps(parseTechSummaryDeps(project.techSummary)));
+  const merged = mergeCapabilityTags(agentTags, capabilitiesFromDeps(parseTechSummaryDeps(project.techSummary)));
   if (merged.length === 0) {
     return NextResponse.json({ error: "no usable capabilities after cleaning" }, { status: 400, headers: corsHeaders });
   }
+  const mergedSpecs = reconcileCapabilities(merged, agentSpecs);
 
   let summary: ProjectSummary | null = null;
   if (project.summaryJson) {
@@ -64,15 +83,20 @@ export async function POST(req: Request) {
   }
   if (!summary) {
     summary = {
-      purpose: "", keyCapabilities: [], capabilityTags: [], currentTech: {},
+      purpose: "", keyCapabilities: [], capabilityTags: [], capabilities: [], currentTech: {},
       outcomeGoals: [], crossRepoDependencies: [],
       languageSignals: { hardConstraints: [], detected: [] },
       generatedAt: new Date().toISOString(), sourceFiles: [], llmModel: "in-session", promptVersion: PROMPT_VERSION,
     };
   }
   summary.capabilityTags = merged;
+  summary.capabilities = mergedSpecs;
 
-  const { hash, inputs } = facetInputsFor({ capabilityTags: merged, readmeMd: project.readmeMd, claudeMd: project.claudeMd, projectName: project.name ?? project.slug });
+  const agentReport = typeof body.report === "string" && body.report.trim()
+    ? body.report.trim().slice(0, MAX_REPORT_CHARS)
+    : project.agentReport;
+
+  const { hash, inputs } = facetInputsFor({ capabilities: mergedSpecs, capabilityTags: merged, readmeMd: project.readmeMd, claudeMd: project.claudeMd, projectName: project.name ?? project.slug, projectSlug: project.slug });
   const facets = inputs.length > 0 ? await embedFacets(inputs) : [];
 
   await db.update(schema.projectProfiles).set({
@@ -80,6 +104,7 @@ export async function POST(req: Request) {
     summaryHash: project.profileHash,
     summaryGeneratedAt: new Date(),
     summaryPromptVersion: PROMPT_VERSION,
+    agentReport,
     facetEmbeddings: facets.length > 0 ? serialiseFacetEmbeddings({ hash, facets }) : project.facetEmbeddings,
     updatedAt: new Date(),
   }).where(eq(schema.projectProfiles.id, project.id));

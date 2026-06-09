@@ -167,7 +167,7 @@ export function projectEmbeddingText(input: {
   return parts.join(". ");
 }
 
-export type FacetEmbedding = { label: string; vec: number[]; repo?: string };
+export type FacetEmbedding = { label: string; vec: number[]; repo?: string; modality?: import("../projects/modality").Modality[]; provenance?: import("../projects/modality").Provenance };
 export type StoredFacetEmbeddings = { hash: string; facets: FacetEmbedding[] };
 
 const GENERIC_FACETS = new Set([
@@ -194,7 +194,9 @@ export function selectFacetLabels(labels: Array<string | null | undefined>, cap 
   return out;
 }
 
-export function facetEmbeddingText(label: string): string {
+export function facetEmbeddingText(label: string, descriptor?: string | null): string {
+  const d = descriptor?.trim();
+  if (d) return `Capability: ${label.trim()} — ${d}`.slice(0, 7000);
   return `Capability: ${label.trim()}`;
 }
 
@@ -220,7 +222,7 @@ export function parseStoredFacetEmbeddings(raw: string | null | undefined): Face
   }
 }
 
-export const FACET_SCHEME_VERSION = "2";
+export const FACET_SCHEME_VERSION = "4";
 export function facetSetHash(labels: string[]): string {
   return sha256(`${FACET_SCHEME_VERSION}:${labels.map((l) => l.toLowerCase()).join("|")}`);
 }

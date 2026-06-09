@@ -178,6 +178,7 @@ export const projectProfiles = sqliteTable(
     readmeMd: text("readme_md"),
     claudeMd: text("claude_md"),
     techSummary: text("tech_summary"),
+    agentReport: text("agent_report"),
     shapeJson: text("shape_json"),
     searchKeywords: text("search_keywords"),
     profileHash: text("profile_hash").notNull(),
@@ -245,6 +246,9 @@ export const triageEvents = sqliteTable(
     verdict: text("verdict").notNull(),
     score: integer("score"),
     effortBand: text("effort_band"),
+    matchedFacet: text("matched_facet"),
+    facetModality: text("facet_modality"),
+    reasonCode: text("reason_code"),
     oneLine: text("one_line"),
     writeup: text("writeup"),
     sessionId: text("session_id"),
@@ -498,6 +502,7 @@ export const catalogueRepos = sqliteTable(
     embedding: text("embedding"),
     capabilities: text("capabilities"),
     kind: text("kind"),
+    modality: text("modality"),
     firstSeen: integer("first_seen", { mode: "timestamp" }).notNull(),
     lastSeen: integer("last_seen", { mode: "timestamp" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
@@ -513,4 +518,48 @@ export const catalogueCapabilities = sqliteTable("catalogue_capabilities", {
   lastRefreshedAt: integer("last_refreshed_at", { mode: "timestamp" }).notNull(),
   repoCount: integer("repo_count").notNull().default(0),
   embedding: text("embedding"),
+});
+
+export const graphNodes = sqliteTable(
+  "graph_nodes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull(),
+    kind: text("kind").notNull(),
+    nodeKey: text("node_key").notNull(),
+    label: text("label").notNull(),
+    data: text("data"),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqNode: uniqueIndex("uniq_graph_node").on(t.userId, t.kind, t.nodeKey),
+    idxUserKind: index("idx_graph_node_user_kind").on(t.userId, t.kind),
+  }),
+);
+
+export const graphEdges = sqliteTable(
+  "graph_edges",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull(),
+    kind: text("kind").notNull(),
+    srcId: integer("src_id").notNull(),
+    dstId: integer("dst_id").notNull(),
+    weight: real("weight"),
+    data: text("data"),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxUserKind: index("idx_graph_edge_user_kind").on(t.userId, t.kind),
+    idxSrc: index("idx_graph_edge_src").on(t.userId, t.srcId),
+    idxDst: index("idx_graph_edge_dst").on(t.userId, t.dstId),
+  }),
+);
+
+export const userGraphMeta = sqliteTable("user_graph_meta", {
+  userId: integer("user_id").primaryKey(),
+  contentHash: text("content_hash"),
+  nodeCount: integer("node_count").notNull().default(0),
+  edgeCount: integer("edge_count").notNull().default(0),
+  builtAt: integer("built_at", { mode: "timestamp" }),
 });

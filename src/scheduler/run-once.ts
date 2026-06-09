@@ -14,6 +14,7 @@ import {
   serialiseFacetEmbeddings,
 } from "../lib/embeddings";
 import { facetInputsFor, embedFacets } from "../projects/facets";
+import { buildUserGraph } from "../graph/build";
 import { refreshCatalogue } from "../catalogue/builder";
 import { SEED_CAPABILITIES, isSeedCapability } from "../catalogue/seed-capabilities";
 import { createHash } from "node:crypto";
@@ -166,6 +167,11 @@ async function executePipeline(
 
     await refreshStaleProjectEmbeddings(runId, userId).catch((e) =>
       console.warn(`[pipeline] user=${userId} project embeddings failed:`, e),
+    );
+
+    await buildUserGraph(userId).then(
+      (r) => { if (r.built) void recordEvent(runId, userId, "scan", `Atlas graph rebuilt — ${r.nodeCount} nodes, ${r.edgeCount} edges`); },
+      (e) => console.warn(`[pipeline] user=${userId} atlas graph build failed:`, e),
     );
 
     await refreshCatalogueStep(runId, userId).catch((e) =>
@@ -370,6 +376,7 @@ async function refreshStaleProjectSummaries(runId: number, userId: number): Prom
           readmeMd: p.readmeMd,
           claudeMd: p.claudeMd,
           techSummary: p.techSummary,
+          agentReport: p.agentReport,
           shape: parseShapeJson(p.shapeJson),
         });
         if (!summary) continue;
@@ -498,11 +505,13 @@ async function refreshStaleProjectEmbeddings(runId: number, userId: number): Pro
     const contentHash = sha256Hex(text);
 
     const { hash: facetHash, inputs: facetInputs } = facetInputsFor({
+      capabilities: summary?.capabilities,
       capabilityTags: summary?.capabilityTags,
       keyCapabilities: summary?.keyCapabilities,
       readmeMd: p.readmeMd,
       claudeMd: p.claudeMd,
       projectName: p.name ?? p.slug,
+      projectSlug: p.slug,
     });
     let storedFacetHash: string | null = null;
     if (p.facetEmbeddings) {

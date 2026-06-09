@@ -2,6 +2,15 @@ import { db, schema } from "../db/client";
 import { desc, isNotNull } from "drizzle-orm";
 import { cosineSimilarity, parseStoredEmbedding, type FacetEmbedding } from "../lib/embeddings";
 import { KEEP_KINDS, RISING_KINDS, type RepoKind } from "./classify";
+import { modalitiesDisjoint, coerceModalities, type Modality, type Provenance } from "../projects/modality";
+
+const PROVENANCE_ADJ: Record<Provenance, number> = { grounded: 0.03, extracted: 0.015, inferred: 0, ambiguous: -0.05 };
+const provenanceAdj = (p: Provenance | undefined): number => (p ? PROVENANCE_ADJ[p] : 0);
+
+function repoModality(raw: string | null): Modality[] {
+  if (!raw) return [];
+  try { return coerceModalities(JSON.parse(raw)); } catch { return []; }
+}
 
 export type CatalogueMatch = {
   fullName: string;
@@ -16,6 +25,7 @@ export type CatalogueMatch = {
   repoShape: string | null;
   cosine: number;
   matchedFacet: string | null;
+  matchedProvenance: Provenance | null;
   matchedRepo: string | null;
   ageDays: number | null;
   rising: boolean;
@@ -24,6 +34,25 @@ export type CatalogueMatch = {
 const PLATFORM_LOCKED = new Set(["java", "kotlin", "swift", "objective-c", "objective-c++", "dart", "c#", "scala", "groovy"]);
 const JS_FAMILY = new Set(["javascript", "typescript", "coffeescript"]);
 const CROSS_LANG_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_CROSSLANG_PENALTY ?? "0.06"));
+
+const COVERED_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_COVERED_PENALTY ?? "0.10"));
+const normLabel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+const COMMODITY_RE = /\b(css|tailwind|scss|sass|less|postcss|css-?in-?js|styled-?components?|stylesheet|styling|theming|themes?|design-?systems?|ui-?kit|ui-?components?|ui-?library|component-?librar(?:y|ies)|headless-?ui|chart|charts|charting|dataviz|data-?visualization|d3|echarts|plotly|graphing|icons?|iconsets?|fonts?|typography|animations?|transitions?|carousel|sliders?|modals?|dialog|tooltips?|popovers?|dropdowns?|datepickers?|date-?pickers?|forms?|form-?validation|state-?management|redux|mobx|zustand|recoil|routing|routers?|bundlers?|webpack|vite|rollup|esbuild|parcel|eslint|prettier|formatters?|linters?|boilerplate|starter-?kits?|scaffold(?:ing)?|markdown-?render(?:er)?|syntax-?highlight(?:ing)?|wysiwyg|rich-?text-?editors?|layout|grid-?system|flexbox|dark-?mode|toasts?|notification-?ui|spinners?|loaders?|skeleton-?ui|datagrids?|data-?grids?|pagination|breadcrumbs?|navbar|sidebar-?ui|avatars?)\b/i;
+const COMMODITY_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_COMMODITY_PENALTY ?? "0.18"));
+function isCommodityText(s: string | null | undefined): boolean {
+  return !!s && COMMODITY_RE.test(s);
+}
+function commodityPenalty(name: string, description: string | null, topics: string[]): number {
+  if (isCommodityText(name) || isCommodityText(description) || topics.some(isCommodityText)) return COMMODITY_PENALTY;
+  return 0;
+}
+
+const INFRA_FACET = /\b(postgres(?:ql)?|mysql|mariadb|sqlite|mongo(?:db)?|redis|dynamodb|cassandra|cockroach(?:db)?|databases?|migrations?|orm|prisma|drizzle|sequelize|typeorm|knex|mongoose|authentication|auth|authorization|oauth2?|openid|jwt|sessions?|logging|logger|observability|telemetry|caching?|message\s?queues?|queues?|kafka|rabbitmq|celery|bullmq|pub.?sub|docker|kubernetes|k8s|helm|terraform|ansible|pulumi|ci.?cd|rest\s?apis?|graphql|websockets?|grpc|crons?|schedulers?|smtp|object\s?storage|rate.?limit(?:ing)?|dotenv|next\.?js|nuxt|remix|express|fastify|fastapi|nestjs|django|flask|rails|laravel|spring\s?boot|react|vue|svelte|angular)\b/i;
+const INFRA_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_INFRA_PENALTY ?? "0.10"));
+const isInfraFacet = (label: string | null) => !!label && INFRA_FACET.test(label);
+
+const MAX_PER_FACET = Math.max(1, parseInt(process.env.REPLEN_CATALOGUE_MAX_PER_FACET ?? "2", 10) || 2);
 
 function languagePenalty(projectLangs: Set<string>, repoLang: string | null): number {
   if (!repoLang || projectLangs.size === 0) return 0;
@@ -56,9 +85,10 @@ export async function catalogueMatches(opts: {
   excludeFullNames: Set<string>;
   projectLanguages: Set<string>;
   knownDeps: Set<string>;
+  coveredFacets: Set<string>;
   limit: number;
 }): Promise<CatalogueMatch[]> {
-  const { projectEmbedding, projectFacets, minCosine, competitorCentroid, facetLead, excludeFullNames, projectLanguages, knownDeps, limit } = opts;
+  const { projectEmbedding, projectFacets, minCosine, competitorCentroid, facetLead, excludeFullNames, projectLanguages, knownDeps, coveredFacets, limit } = opts;
   if (!projectEmbedding && projectFacets.length === 0) return [];
 
   const rows = await db
@@ -81,15 +111,36 @@ export async function catalogueMatches(opts: {
     let bestFacet = -Infinity;
     let bestFacetLabel: string | null = null;
     let bestFacetRepo: string | undefined;
+    let bestFacetModality: Modality[] | undefined;
+    let bestFacetProvenance: Provenance | undefined;
     for (const f of projectFacets) {
       const s = cosineSimilarity(f.vec, emb);
-      if (Number.isFinite(s) && s > bestFacet) { bestFacet = s; bestFacetLabel = f.label; bestFacetRepo = f.repo; }
+      if (Number.isFinite(s) && s > bestFacet) { bestFacet = s; bestFacetLabel = f.label; bestFacetRepo = f.repo; bestFacetModality = f.modality; bestFacetProvenance = f.provenance; }
     }
 
     const cosine = Math.max(cVal, bestFacet);
     const langPen = languagePenalty(projectLanguages, r.primaryLanguage);
     if (langPen === Infinity) continue;
-    if (!Number.isFinite(cosine) || cosine - langPen < minCosine) continue;
+
+    const facetLed = bestFacetLabel !== null && Number.isFinite(bestFacet) && bestFacet >= cVal;
+    const matchedFacet = facetLed ? bestFacetLabel : null;
+
+    if (facetLed && modalitiesDisjoint(bestFacetModality, repoModality(r.modality))) continue;
+
+    if (matchedFacet) {
+      const nf = normLabel(matchedFacet);
+      if (nf && (nf === normLabel(r.name) || nf === normLabel(r.owner))) continue;
+    }
+
+    let topics: string[] = [];
+    try { topics = r.topics ? JSON.parse(r.topics) : []; } catch { }
+
+    const commodityPen = commodityPenalty(r.name, r.description, topics);
+    const coveredPen = matchedFacet && isCommodityText(matchedFacet) && coveredFacets.has(normLabel(matchedFacet)) ? COVERED_PENALTY : 0;
+    const infraPen = isInfraFacet(matchedFacet) ? INFRA_PENALTY : 0;
+    const matchedProvenance = facetLed ? (bestFacetProvenance ?? null) : null;
+    const effective = cosine - langPen - commodityPen - coveredPen - infraPen + provenanceAdj(matchedProvenance ?? undefined);
+    if (!Number.isFinite(effective) || effective < minCosine) continue;
 
     const facetLeads = Number.isFinite(bestFacet) && bestFacet >= cVal + facetLead;
     if (r.repoShape === "app" && Number.isFinite(centroidCos) && centroidCos >= competitorCentroid && !facetLeads) continue;
@@ -97,25 +148,39 @@ export async function catalogueMatches(opts: {
     const kind = (r.kind ?? "unknown") as RepoKind;
     if (r.kind && !KEEP_KINDS.has(kind)) continue;
 
-    const facetLed = bestFacetLabel !== null && Number.isFinite(bestFacet) && bestFacet >= cVal;
-    const matchedFacet = facetLed ? bestFacetLabel : null;
     const matchedRepo = facetLed ? (bestFacetRepo ?? null) : null;
-    let topics: string[] = [];
-    try { topics = r.topics ? JSON.parse(r.topics) : []; } catch { }
 
     const ageDays = r.createdAt ? Math.floor((Date.now() - r.createdAt.getTime()) / 86_400_000) : null;
     const recencyEligible = RISING_KINDS.has(kind);
     out.push({
       fullName: r.fullName, owner: r.owner, name: r.name, description: r.description,
       url: r.url, stars: r.stars, language: r.primaryLanguage, license: r.license,
-      topics, repoShape: r.repoShape, cosine, matchedFacet, matchedRepo,
+      topics, repoShape: r.repoShape, cosine, matchedFacet, matchedProvenance, matchedRepo,
       ageDays, rising: recencyEligible && ageDays != null && ageDays <= RISING_MONTHS * 30,
     });
   }
 
-  const score = (m: CatalogueMatch) => m.cosine + (m.rising ? recencyBoost(m.ageDays) : 0) - languagePenalty(projectLanguages, m.language);
+  const score = (m: CatalogueMatch) =>
+    m.cosine
+    + (m.rising ? recencyBoost(m.ageDays) : 0)
+    - languagePenalty(projectLanguages, m.language)
+    - commodityPenalty(m.name, m.description, m.topics)
+    - (m.matchedFacet && isCommodityText(m.matchedFacet) && coveredFacets.has(normLabel(m.matchedFacet)) ? COVERED_PENALTY : 0)
+    - (isInfraFacet(m.matchedFacet) ? INFRA_PENALTY : 0)
+    + provenanceAdj(m.matchedProvenance ?? undefined);
   out.sort((a, b) => score(b) - score(a));
-  return out.slice(0, limit);
+
+  const perFacet = new Map<string, number>();
+  const capped: CatalogueMatch[] = [];
+  for (const m of out) {
+    const key = m.matchedFacet ? normLabel(m.matchedFacet) : `__centroid__${capped.length}`;
+    const n = perFacet.get(key) ?? 0;
+    if (n >= MAX_PER_FACET) continue;
+    perFacet.set(key, n + 1);
+    capped.push(m);
+    if (capped.length >= limit) break;
+  }
+  return capped;
 }
 
 export type AdjacentMatch = CatalogueMatch & {
@@ -126,6 +191,7 @@ export type AdjacentMatch = CatalogueMatch & {
 export async function adjacentMatches(opts: {
   projectFacets: FacetEmbedding[];
   ownedCapabilities: Set<string>;
+  projectLanguages: Set<string>;
   excludeFullNames: Set<string>;
   adjLo: number;
   adjHi: number;
@@ -133,7 +199,7 @@ export async function adjacentMatches(opts: {
   competitorCentroid: number;
   limit: number;
 }): Promise<AdjacentMatch[]> {
-  const { projectFacets, ownedCapabilities, excludeFullNames, adjLo, adjHi, maxCapabilities, limit } = opts;
+  const { projectFacets, ownedCapabilities, projectLanguages, excludeFullNames, adjLo, adjHi, maxCapabilities, limit } = opts;
   if (projectFacets.length === 0) return [];
 
   const caps = await db
@@ -144,6 +210,7 @@ export async function adjacentMatches(opts: {
   const adj: Array<{ label: string; nearest: string; cos: number }> = [];
   for (const c of caps) {
     if (ownedCapabilities.has(c.label.toLowerCase())) continue;
+    if (isCommodityText(c.label)) continue;
     const v = parseStoredEmbedding(c.embedding);
     if (!v) continue;
     let best = -Infinity;
@@ -172,16 +239,18 @@ export async function adjacentMatches(opts: {
       const fn = r.fullName.toLowerCase();
       if (excludeFullNames.has(fn) || used.has(fn)) continue;
       if (r.repoShape === "app") continue;
+      if (languagePenalty(projectLanguages, r.primaryLanguage) === Infinity) continue;
       let rcaps: string[] = [];
       try { rcaps = r.capabilities ? JSON.parse(r.capabilities) : []; } catch { }
       if (!rcaps.map((x) => x.toLowerCase()).includes(a.label.toLowerCase())) continue;
       let topics: string[] = [];
       try { topics = r.topics ? JSON.parse(r.topics) : []; } catch { }
+      if (commodityPenalty(r.name, r.description, topics) > 0) continue;
       used.add(fn);
       out.push({
         fullName: r.fullName, owner: r.owner, name: r.name, description: r.description,
         url: r.url, stars: r.stars, language: r.primaryLanguage, license: r.license,
-        topics, repoShape: r.repoShape, cosine: a.cos, matchedFacet: null, matchedRepo: null,
+        topics, repoShape: r.repoShape, cosine: a.cos, matchedFacet: null, matchedProvenance: null, matchedRepo: null,
         ageDays: r.createdAt ? Math.floor((Date.now() - r.createdAt.getTime()) / 86_400_000) : null,
         rising: false,
         adjacentTo: a.nearest, adjacentCapability: a.label,
