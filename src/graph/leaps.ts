@@ -1,4 +1,4 @@
-import { eq, and, gte } from "drizzle-orm";
+import { eq, gte } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { cosineSimilarity, parseStoredEmbedding } from "../lib/embeddings";
 import { KEEP_KINDS, type RepoKind } from "../catalogue/classify";
@@ -77,6 +77,9 @@ export async function computeLeaps(userId: number, opts: { scopeProject?: string
     if (verdict === "adopt" || verdict === "port") { const a = projAdopted.get(e.srcId) ?? []; a.push({ cand: e.dstId, verdict }); projAdopted.set(e.srcId, a); }
   }
 
+  const catByCap = await buildCatalogueCapIndex(evaluatedFullNames);
+  const facetVecsBySlug = await allProjectFacetVecs(userId);
+
   const scopeId = opts.scopeProject ? projectIdBySlug.get(opts.scopeProject) ?? null : null;
   const projectIds = scopeId != null ? [scopeId] : [...projectIdBySlug.values()];
   const slugOf = (id: number) => byId.get(id)?.nodeKey ?? "?";
@@ -134,7 +137,7 @@ export async function computeLeaps(userId: number, opts: { scopeProject?: string
     }
     for (const [yId, { fromLabel, w }] of wantCaps) {
       const yLabel = capById.get(yId)?.label; if (!yLabel) continue;
-      const cand = await bestCatalogueRepoFor(yLabel, evaluatedFullNames);
+      const cand = catByCap.get(yLabel.toLowerCase());
       if (!cand) continue;
       const key = `adj:${pid}:${norm(cand.fullName)}`;
       if (seen.has(key)) continue; seen.add(key);
@@ -151,7 +154,7 @@ export async function computeLeaps(userId: number, opts: { scopeProject?: string
   if (endorsed.length) {
     for (const pid of projectIds) {
       const slug = slugOf(pid);
-      const projRow = await projectFacetVecs(userId, slug);
+      const projRow = facetVecsBySlug.get(slug) ?? [];
       if (!projRow.length) continue;
       for (const cand of endorsed) {
         if (evaluatedFullNames.has(norm(cand.fullName))) continue;
@@ -190,21 +193,24 @@ export async function computeLeaps(userId: number, opts: { scopeProject?: string
 
 function safeJson(s: string | null): Record<string, unknown> { try { return s ? JSON.parse(s) : {}; } catch { return {}; } }
 
-async function bestCatalogueRepoFor(label: string, exclude: Set<string>): Promise<{ fullName: string; url: string | null; stars: number | null } | null> {
-  const lc = label.toLowerCase();
+type CatHit = { fullName: string; url: string | null; stars: number | null };
+async function buildCatalogueCapIndex(exclude: Set<string>): Promise<Map<string, CatHit>> {
   const rows = await db
     .select({ fullName: schema.catalogueRepos.fullName, url: schema.catalogueRepos.url, stars: schema.catalogueRepos.stars, capabilities: schema.catalogueRepos.capabilities, kind: schema.catalogueRepos.kind })
-    .from(schema.catalogueRepos)
-    .orderBy(schema.catalogueRepos.stars);
-  const matches = rows.filter((r) => {
-    if (exclude.has(norm(r.fullName))) return false;
-    if (r.kind && !KEEP_KINDS.has(r.kind as RepoKind)) return false;
+    .from(schema.catalogueRepos);
+  const idx = new Map<string, CatHit>();
+  for (const r of rows) {
+    if (exclude.has(norm(r.fullName))) continue;
+    if (r.kind && !KEEP_KINDS.has(r.kind as RepoKind)) continue;
     let caps: string[] = []; try { caps = r.capabilities ? JSON.parse(r.capabilities) : []; } catch { }
-    return caps.some((c) => c.toLowerCase() === lc);
-  });
-  if (!matches.length) return null;
-  matches.sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0));
-  return { fullName: matches[0].fullName, url: matches[0].url, stars: matches[0].stars };
+    for (const c of caps) {
+      if (typeof c !== "string") continue;
+      const k = c.toLowerCase();
+      const prev = idx.get(k);
+      if (!prev || (r.stars ?? 0) > (prev.stars ?? 0)) idx.set(k, { fullName: r.fullName, url: r.url, stars: r.stars });
+    }
+  }
+  return idx;
 }
 
 async function endorsedCandidates(): Promise<Array<{ fullName: string; embedding: number[]; users: number; url: string | null; stars: number | null }>> {
@@ -227,10 +233,14 @@ async function endorsedCandidates(): Promise<Array<{ fullName: string; embedding
   return out;
 }
 
-async function projectFacetVecs(userId: number, slug: string): Promise<number[][]> {
-  const p = await db.select({ facetEmbeddings: schema.projectProfiles.facetEmbeddings })
+async function allProjectFacetVecs(userId: number): Promise<Map<string, number[][]>> {
+  const rows = await db.select({ slug: schema.projectProfiles.slug, facetEmbeddings: schema.projectProfiles.facetEmbeddings })
     .from(schema.projectProfiles)
-    .where(and(eq(schema.projectProfiles.userId, userId), eq(schema.projectProfiles.slug, slug))).get();
-  if (!p?.facetEmbeddings) return [];
-  try { const o = JSON.parse(p.facetEmbeddings) as { facets?: Array<{ vec: number[] }> }; return (o.facets ?? []).map((f) => f.vec).filter(Array.isArray); } catch { return []; }
+    .where(eq(schema.projectProfiles.userId, userId));
+  const m = new Map<string, number[][]>();
+  for (const p of rows) {
+    if (!p.facetEmbeddings) continue;
+    try { const o = JSON.parse(p.facetEmbeddings) as { facets?: Array<{ vec: number[] }> }; m.set(p.slug, (o.facets ?? []).map((f) => f.vec).filter(Array.isArray)); } catch { }
+  }
+  return m;
 }

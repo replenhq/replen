@@ -48,6 +48,12 @@ export async function setupMcp(token: string, base: string): Promise<void> {
   const outcome = await injectInstructions();
   const summary = summariseOutcome(outcome);
   if (summary) console.log(summary);
+
+  console.log("");
+  console.log("  ▸ Next: open Claude Code and run  /replen-onboard");
+  console.log("    It sets Replen up across your active repos in the background —");
+  console.log("    reading each one and building a tailored profile so matches are");
+  console.log("    relevant, not generic. Runs autonomously; nothing to wait on.");
 }
 
 type HostSetupResult =

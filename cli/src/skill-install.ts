@@ -18,6 +18,10 @@ const SKILLS: SkillSpec[] = [
     name: "replen",
     files: ["replen/SKILL.md"],
   },
+  {
+    name: "replen-onboard",
+    files: ["replen-onboard/SKILL.md"],
+  },
 ];
 
 const LEGACY_SKILL_DIRS = ["replen-match"];
