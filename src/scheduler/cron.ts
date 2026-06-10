@@ -1,11 +1,13 @@
 import cron from "node-cron";
 import { runPipeline } from "./run-once";
 import { archiveOldHiddenForAllUsers } from "./aging";
+import { runPricingScrape } from "../pricing/scrape";
 
 const schedule = process.env.DIGEST_CRON ?? "0 6 * * *";
 const agingSchedule = process.env.DIGEST_AGING_CRON ?? "30 3 * * *";
+const pricingSchedule = process.env.REPLEN_PRICING_CRON ?? "15 4 * * *";
 
-console.log(`[cron] scheduled: pipeline=${schedule}  aging=${agingSchedule}`);
+console.log(`[cron] scheduled: pipeline=${schedule}  aging=${agingSchedule}  pricing=${pricingSchedule}`);
 
 cron.schedule(schedule, async () => {
   console.log("[cron] tick - running pipeline");
@@ -23,6 +25,15 @@ cron.schedule(agingSchedule, async () => {
     console.log(`[cron] aging done: ${result.archived} archived across ${result.users} users`);
   } catch (e) {
     console.error("[cron] aging error", e);
+  }
+});
+
+cron.schedule(pricingSchedule, async () => {
+  console.log("[cron] tick - pricing watch scrape");
+  try {
+    await runPricingScrape();
+  } catch (e) {
+    console.error("[cron] pricing scrape error", e);
   }
 });
 

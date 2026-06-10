@@ -564,6 +564,74 @@ export const userGraphMeta = sqliteTable("user_graph_meta", {
   builtAt: integer("built_at", { mode: "timestamp" }),
 });
 
+export const pricingTools = sqliteTable(
+  "pricing_tools",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    category: text("category"),
+    subCategory: text("sub_category"),
+    vendor: text("vendor").notNull(),
+    tool: text("tool").notNull(),
+    pricingUrl: text("pricing_url").notNull(),
+    notes: text("notes"),
+    detectTokens: text("detect_tokens"),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    lastScrapedAt: integer("last_scraped_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqUrl: uniqueIndex("uniq_pricing_tool_url").on(t.pricingUrl),
+    idxDue: index("idx_pricing_tools_due").on(t.active, t.lastScrapedAt),
+  }),
+);
+
+export const pricingSnapshots = sqliteTable(
+  "pricing_snapshots",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    toolId: integer("tool_id").notNull().references(() => pricingTools.id, { onDelete: "cascade" }),
+    capturedAt: integer("captured_at", { mode: "timestamp" }).notNull(),
+    ok: integer("ok", { mode: "boolean" }).notNull().default(false),
+    amounts: text("amounts"),
+    plans: text("plans"),
+    hash: text("hash"),
+    error: text("error"),
+  },
+  (t) => ({
+    idxToolTime: index("idx_pricing_snapshots_tool").on(t.toolId, t.capturedAt),
+  }),
+);
+
+export const pricingChanges = sqliteTable(
+  "pricing_changes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    toolId: integer("tool_id").notNull().references(() => pricingTools.id, { onDelete: "cascade" }),
+    detectedAt: integer("detected_at", { mode: "timestamp" }).notNull(),
+    summary: text("summary").notNull(),
+    plan: text("plan"),
+    beforeJson: text("before_json"),
+    afterJson: text("after_json"),
+  },
+  (t) => ({
+    idxTime: index("idx_pricing_changes_time").on(t.detectedAt),
+  }),
+);
+
+export const pricingSurfaces = sqliteTable(
+  "pricing_surfaces",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    changeId: integer("change_id").notNull().references(() => pricingChanges.id, { onDelete: "cascade" }),
+    surfacedAt: integer("surfaced_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqUserChange: uniqueIndex("uniq_pricing_surface").on(t.userId, t.changeId),
+  }),
+);
+
 export const leapSurfaces = sqliteTable(
   "leap_surfaces",
   {
