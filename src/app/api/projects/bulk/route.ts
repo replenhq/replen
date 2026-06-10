@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db, schema } from "@/db/client";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { authenticate, corsHeaders } from "../../mcp/_auth";
 
 type BulkProjectInput = {
@@ -20,6 +20,15 @@ function normaliseTag(t: unknown): string | null {
   if (trimmed.length === 0 || trimmed.length > 40) return null;
   return trimmed;
 }
+
+const GENERIC_NAMES = new Set([
+  "nextn", "next-app", "create-next-app", "nextjs", "next", "my-app", "myapp",
+  "my-project", "myproject", "app", "web", "webapp", "frontend", "backend",
+  "client", "server", "project", "vite-project", "vite-app", "react-app",
+  "turborepo", "my-turborepo", "monorepo", "example", "template", "starter",
+  "boilerplate", "hello-world", "test", "demo", "untitled",
+]);
+const isGenericName = (n: string) => GENERIC_NAMES.has(n.trim().toLowerCase());
 
 export async function POST(req: Request) {
   const auth = await authenticate(req);
@@ -64,24 +73,38 @@ export async function POST(req: Request) {
     cleaned.push({
       slug,
       githubFullName: gfn,
-      name: (typeof p.name === "string" && p.name.trim().length > 0 ? p.name.trim() : slug).slice(0, 80),
+      name: (() => {
+        const raw = typeof p.name === "string" ? p.name.trim() : "";
+        if (raw.length > 0 && !isGenericName(raw)) return raw.slice(0, 80);
+        return (gfn.split("/").pop() || slug).slice(0, 80);
+      })(),
       tags,
       primaryLanguage: lang,
     });
   }
 
-  const slugs = cleaned.map((c) => c.slug);
   const existing = await db
     .select({
       id: schema.projectProfiles.id,
       slug: schema.projectProfiles.slug,
+      githubFullName: schema.projectProfiles.githubFullName,
     })
     .from(schema.projectProfiles)
-    .where(and(
-      eq(schema.projectProfiles.userId, auth.userId),
-      inArray(schema.projectProfiles.slug, slugs),
-    ));
-  const existingBySlug = new Map(existing.map((r) => [r.slug, r.id]));
+    .where(eq(schema.projectProfiles.userId, auth.userId));
+
+  const gfnKey = (g: string | null | undefined) => (g ?? "").trim().toLowerCase();
+  const byGfn = new Map<string, { id: number; slug: string }>();
+  const bySlug = new Map<string, { id: number; gfn: string | null }>();
+  for (const r of existing) {
+    if (r.githubFullName) byGfn.set(gfnKey(r.githubFullName), { id: r.id, slug: r.slug });
+    bySlug.set(r.slug, { id: r.id, gfn: r.githubFullName ?? null });
+  }
+  const freeSlug = (want: string, owner: string, selfId: number | null): string => {
+    const taken = (s: string) => { const row = bySlug.get(s); return !!row && row.id !== selfId; };
+    if (!taken(want)) return want;
+    const suffixed = `${want}-${owner}`.toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+    return taken(suffixed) ? `${want}-${selfId ?? "x"}`.slice(0, 80) : suffixed;
+  };
 
   const now = new Date();
   let created = 0;
@@ -89,23 +112,36 @@ export async function POST(req: Request) {
   for (const c of cleaned) {
     const tagsJson = c.tags && c.tags.length > 0 ? JSON.stringify(c.tags) : null;
     const path = `github:${c.githubFullName}`;
-    const existingId = existingBySlug.get(c.slug);
-    if (existingId) {
+    const owner = c.githubFullName.split("/")[0] ?? "x";
+
+    let target = byGfn.get(gfnKey(c.githubFullName)) ?? null;
+    if (!target) {
+      const s = bySlug.get(c.slug);
+      if (s && !s.gfn) target = { id: s.id, slug: c.slug };
+    }
+
+    if (target) {
+      const newSlug = freeSlug(c.slug, owner, target.id);
       await db
         .update(schema.projectProfiles)
         .set({
+          slug: newSlug,
           name: c.name,
           githubFullName: c.githubFullName,
           path,
           ...(tagsJson ? { tags: tagsJson } : {}),
           updatedAt: now,
         })
-        .where(eq(schema.projectProfiles.id, existingId));
+        .where(eq(schema.projectProfiles.id, target.id));
+      if (newSlug !== target.slug) bySlug.delete(target.slug);
+      bySlug.set(newSlug, { id: target.id, gfn: c.githubFullName });
+      byGfn.set(gfnKey(c.githubFullName), { id: target.id, slug: newSlug });
       updated++;
     } else {
-      await db.insert(schema.projectProfiles).values({
+      const slug = freeSlug(c.slug, owner, null);
+      const inserted = await db.insert(schema.projectProfiles).values({
         userId: auth.userId,
-        slug: c.slug,
+        slug,
         path,
         name: c.name,
         githubFullName: c.githubFullName,
@@ -116,7 +152,10 @@ export async function POST(req: Request) {
         llmProvider: "auto",
         ...(tagsJson ? { tags: tagsJson } : {}),
         updatedAt: now,
-      });
+      }).returning({ id: schema.projectProfiles.id });
+      const newId = inserted[0]?.id ?? -1;
+      bySlug.set(slug, { id: newId, gfn: c.githubFullName });
+      byGfn.set(gfnKey(c.githubFullName), { id: newId, slug });
       created++;
     }
   }

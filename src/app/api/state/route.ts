@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db, schema } from "@/db/client";
 import { and, eq, sql } from "drizzle-orm";
 import { authenticate, corsHeaders } from "../mcp/_auth";
+import { resolveOrCreateRepoId } from "@/lib/resolve-repo";
 
 type StateBody = {
   repoId?: number;
@@ -41,13 +42,7 @@ export async function POST(req: Request) {
     repoId = r.id;
   } else if (typeof body.repo === "string" && /^[^/]+\/[^/]+$/.test(body.repo)) {
     const [owner, name] = body.repo.split("/");
-    const r = await db
-      .select()
-      .from(schema.repos)
-      .where(and(eq(schema.repos.owner, owner), eq(schema.repos.name, name)))
-      .get();
-    if (!r) return NextResponse.json({ error: "repo not found" }, { status: 404, headers: corsHeaders });
-    repoId = r.id;
+    repoId = await resolveOrCreateRepoId(owner, name);
   } else {
     return NextResponse.json(
       { error: "must specify repoId (number) or repo ('owner/name')" },

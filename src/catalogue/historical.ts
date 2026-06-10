@@ -7,6 +7,7 @@ import {
 import { inferRepoShape } from "../fetchers/repo-shape";
 import { looksLikeHype } from "./derive-capabilities";
 import { classifyRepos, KEEP_KINDS, type RepoKind } from "./classify";
+import { type Modality } from "../projects/modality";
 import { readRunOrEnv } from "../analyzer/run-context";
 
 const TAG_THRESHOLD = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_TAG_COSINE ?? "0.45")));
@@ -67,18 +68,18 @@ export async function ingestHistorical(opts: {
   let ingested = 0, tagged = 0, dropped = 0;
   for (let i = 0; i < hits.length; i += CHUNK) {
     const slice = hits.slice(i, i + CHUNK);
-    const kinds = await classifyRepos(slice.map((h) => ({ fullName: h.fullName, description: h.description, topics: h.topics, stars: h.stars })));
+    const cls = await classifyRepos(slice.map((h) => ({ fullName: h.fullName, description: h.description, topics: h.topics, stars: h.stars })));
     const vecs = await embedBatch(slice.map((h) =>
       candidateEmbeddingText({ title: h.fullName, description: h.description, topics: h.topics, repoShape: h.shape, primaryLanguage: h.language }),
     ));
     for (let j = 0; j < slice.length; j++) {
       const h = slice[j];
-      if (kinds[j] !== "unknown" && !KEEP_KINDS.has(kinds[j])) { dropped++; continue; }
+      if (cls[j].kind !== "unknown" && !KEEP_KINDS.has(cls[j].kind)) { dropped++; continue; }
       const vec = vecs[j]?.vector ?? null;
       const caps = vec ? tagCapabilities(vec, capVecs) : [];
       if (requireTag && caps.length === 0) { dropped++; continue; }
       if (caps.length > 0) tagged++;
-      await upsert(h, caps, vec, kinds[j]);
+      await upsert(h, caps, vec, cls[j].kind, cls[j].modality);
       ingested++;
     }
   }
@@ -96,8 +97,9 @@ function tagCapabilities(repoVec: number[], capVecs: Array<{ label: string; vec:
   return scored.slice(0, MAX_TAGS).map((s) => s.label);
 }
 
-async function upsert(h: Hit, caps: string[], vector: number[] | null, kind: RepoKind): Promise<void> {
+async function upsert(h: Hit, caps: string[], vector: number[] | null, kind: RepoKind, modality: Modality[]): Promise<void> {
   const now = new Date();
+  const modalityJson = modality.length ? JSON.stringify(modality) : null;
   const existing = await db.select().from(schema.catalogueRepos).where(eq(schema.catalogueRepos.fullName, h.fullName)).get();
   if (existing) {
     let merged: string[] = [];
@@ -108,6 +110,7 @@ async function upsert(h: Hit, caps: string[], vector: number[] | null, kind: Rep
       description: h.description, url: h.url, topics: JSON.stringify(h.topics), stars: h.stars,
       primaryLanguage: h.language, repoShape: h.shape, pushedAt: h.pushedAt, createdAt: h.createdAt,
       kind: kind === "unknown" ? existing.kind : kind,
+      modality: modalityJson ?? existing.modality,
       embedding: vector ? serialiseEmbedding(vector) : existing.embedding,
       capabilities: JSON.stringify(merged.slice(0, 20)), lastSeen: now, updatedAt: now,
     }).where(eq(schema.catalogueRepos.id, existing.id));
@@ -115,7 +118,8 @@ async function upsert(h: Hit, caps: string[], vector: number[] | null, kind: Rep
     await db.insert(schema.catalogueRepos).values({
       fullName: h.fullName, owner: h.owner, name: h.name, description: h.description, url: h.url,
       topics: JSON.stringify(h.topics), stars: h.stars, primaryLanguage: h.language, repoShape: h.shape,
-      license: null, pushedAt: h.pushedAt, createdAt: h.createdAt, kind, embedding: vector ? serialiseEmbedding(vector) : null,
+      license: null, pushedAt: h.pushedAt, createdAt: h.createdAt, kind, modality: modalityJson,
+      embedding: vector ? serialiseEmbedding(vector) : null,
       capabilities: JSON.stringify(caps), firstSeen: now, lastSeen: now, updatedAt: now,
     });
   }

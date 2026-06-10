@@ -121,10 +121,11 @@ export function discoverProjects(roots: string[]): DiscoveryResult {
       if (seenGithub.has(githubFullName)) continue;
       seenGithub.add(githubFullName);
 
-      const { name, tags, primaryLanguage } = extractMetadata(repoPath, dirName);
+      const repoName = githubFullName.split("/").pop() || dirName;
+      const { name, tags, primaryLanguage } = extractMetadata(repoPath, repoName);
       projects.push({
         localPath: repoPath,
-        slug: normaliseSlug(dirName),
+        slug: normaliseSlug(repoName),
         name,
         githubFullName,
         tags,
@@ -213,6 +214,15 @@ function readGitRemote(repoPath: string): string | null {
   return `${m[1]}/${m[2]}`;
 }
 
+const GENERIC_PROJECT_NAMES = new Set([
+  "nextn", "next-app", "create-next-app", "nextjs", "next", "my-app", "myapp",
+  "my-project", "myproject", "app", "web", "webapp", "frontend", "backend",
+  "client", "server", "project", "vite-project", "vite-app", "react-app",
+  "turborepo", "my-turborepo", "monorepo", "example", "template", "starter",
+  "boilerplate", "hello-world", "test", "demo", "untitled",
+]);
+const isGenericProjectName = (n: string) => GENERIC_PROJECT_NAMES.has(n.trim().toLowerCase());
+
 function extractMetadata(repoPath: string, fallbackName: string): {
   name: string;
   tags: string[];
@@ -232,7 +242,7 @@ function extractMetadata(repoPath: string, fallbackName: string): {
         dependencies?: Record<string, string>;
         devDependencies?: Record<string, string>;
       };
-      if (typeof pkg.name === "string" && pkg.name.length > 0) name = pkg.name;
+      if (typeof pkg.name === "string" && pkg.name.length > 0 && !isGenericProjectName(pkg.name)) name = pkg.name;
       if (Array.isArray(pkg.keywords)) {
         for (const k of pkg.keywords) {
           if (typeof k === "string" && k.length > 0 && k.length <= 40) {
