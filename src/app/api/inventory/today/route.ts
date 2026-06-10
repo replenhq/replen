@@ -11,12 +11,18 @@ import { isNoiseFacetLabel } from "@/projects/doc-sections";
 import { globalDemoteThresholds, isGloballyDemoted } from "@/lib/repo-quality";
 import { findSimilarProjectPromotions } from "@/lib/cross-user-promote";
 import { parseTechSummaryDeps, vendorForDep } from "@/fetchers/stack-watch/registry";
+import { clientUpgradeNudge, withUpgradeNudge } from "@/lib/client-version";
+import { loadModalitySuppressions, loadTriageContext, loadDeferRechecks, normFacetLabel } from "@/lib/triage-memory";
+import { computeLeaps, type Leap } from "@/graph/leaps";
+import type { Modality, Provenance } from "@/projects/modality";
 
 export async function GET(req: Request) {
   const auth = await authenticate(req);
   if (!auth) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: corsHeaders });
   }
+
+  const upgradeNudge = await clientUpgradeNudge(req.headers.get("x-replen-client"));
 
   const url = new URL(req.url);
   const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") ?? "20", 10) || 20, 1), 50);
@@ -77,7 +83,7 @@ export async function GET(req: Request) {
           afterEligibility: 0,
           afterFilter: 0,
           candidates: [],
-          displayText: null,
+          displayText: withUpgradeNudge(null, upgradeNudge),
           note: p
             ? "project is excluded from matching on /projects; pass repo='' for the global firehose"
             : "repo not in your project list — this project isn't set up with Replen. Do NOT triage the global firehose (it's noise for this codebase). Instead, offer to onboard it: (1) git init + create the GitHub repo via `gh` if there's no remote, (2) write a README + a Replen-optimised CLAUDE.md so the scorer can read the project, (3) register it + add domain tags at app.replen.dev/projects, then re-run. Lead with a one-line offer.",
@@ -160,14 +166,18 @@ export async function GET(req: Request) {
     .from(schema.userMatchState)
     .where(eq(schema.userMatchState.userId, auth.userId));
   const excludedRepoIds = new Set<number>();
+  const terminalRepoIds = new Set<number>();
+  const lastSurfacedByRepo = new Map<number, number>();
   for (const r of stateRows) {
     if (r.status === "starred" || r.status === "hidden" || r.status === "handed_off") {
       excludedRepoIds.add(r.repoId);
+      terminalRepoIds.add(r.repoId);
     } else if (r.status === "surfaced") {
       const tooMany = r.surfacedCount >= MAX_SURFACES;
       const tooRecent = r.surfacedAt != null && r.surfacedAt > cooloffSince;
       if (tooMany || tooRecent) excludedRepoIds.add(r.repoId);
     }
+    if (r.surfacedAt != null) lastSurfacedByRepo.set(r.repoId, r.surfacedAt.getTime());
   }
 
   const triageRows = await db
@@ -200,6 +210,9 @@ export async function GET(req: Request) {
   for (const q of demoteRows) {
     if (isGloballyDemoted(q)) excludedRepoIds.add(q.repoId);
   }
+
+  const modalitySuppress = await loadModalitySuppressions(auth.userId);
+  const prior = await loadTriageContext(auth.userId);
 
   const eligibilityCtx = {
     detectedLanguages: auth.settings.detectedLanguages ?? null,
@@ -246,6 +259,8 @@ export async function GET(req: Request) {
   };
   addDropName(scopedProject?.name);
   addDropName(scopedProject?.slug);
+  const productSlugs = new Set<string>();
+  if (scopedProject) productSlugs.add(scopedProject.slug);
   if (scopedProject) {
     const productKey = scopedProject.productKey ?? deriveProductKey(scopedProject.githubFullName);
     if (productKey) {
@@ -262,6 +277,7 @@ export async function GET(req: Request) {
         const sKey = s.productKey ?? deriveProductKey(s.githubFullName);
         if (sKey !== productKey) continue;
         productRepoCount++;
+        productSlugs.add(s.slug);
         for (const f of parseStoredFacetEmbeddings(s.facetEmbeddings ?? null)) {
           projectFacets.push({ ...f, repo: s.slug });
         }
@@ -274,6 +290,12 @@ export async function GET(req: Request) {
   for (let i = projectFacets.length - 1; i >= 0; i--) {
     const label = projectFacets[i].label;
     if (isNoiseFacetLabel(label) || dropFacetNorms.has(normName(label))) projectFacets.splice(i, 1);
+  }
+  const facetModsByLabel = new Map<string, Modality[]>();
+  for (const f of projectFacets) {
+    if (!f.modality?.length) continue;
+    const k = normFacetLabel(f.label);
+    facetModsByLabel.set(k, [...new Set([...(facetModsByLabel.get(k) ?? []), ...f.modality])]);
   }
   const knownRepoFullNames = new Set<string>();
   const coveredFacets = new Set<string>();
@@ -293,6 +315,8 @@ export async function GET(req: Request) {
 
   const MIN_COSINE = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_MIN_COSINE ?? "0.48")));
   const applyFloor = !!scopedProject && filterMode !== "zero-knowledge";
+  const INFERRED_PREMIUM = Math.max(0, parseFloat(process.env.REPLEN_INFERRED_FACET_PREMIUM ?? "0.07"));
+  const needsProvenancePremium = (p: Provenance | null | undefined) => p === "inferred" || p === "ambiguous";
 
   const scopedProjectDeps = parseTechSummaryDeps(scopedProject?.techSummary ?? null);
 
@@ -301,17 +325,19 @@ export async function GET(req: Request) {
     relevance: number;
     cosine: number | null;
     matchedFacet: string | null;
+    matchedProvenance: Provenance | null;
     depMatch: boolean;
   };
   const filtered: ScoredRow[] = [];
   const isFeedSrc = (src: string) =>
     src.startsWith("stack-watch:") || src.startsWith("spec-watch:") || src.startsWith("health-watch:") || src.startsWith("security-watch:");
   for (const c of eligible) {
-    if (productDeps.size > 0 && !isFeedSrc(c.source)) {
-      const on = c.githubUrl ? extractOwnerName(c.githubUrl) : null;
-      if (on && (productDeps.has(on.name.toLowerCase()) || productDeps.has(on.owner.toLowerCase())
-        || knownRepoFullNames.has(`${on.owner}/${on.name}`.toLowerCase()))) continue;
+    const candOn = c.githubUrl ? extractOwnerName(c.githubUrl) : null;
+    if (productDeps.size > 0 && !isFeedSrc(c.source) && candOn) {
+      if (productDeps.has(candOn.name.toLowerCase()) || productDeps.has(candOn.owner.toLowerCase())
+        || knownRepoFullNames.has(`${candOn.owner}/${candOn.name}`.toLowerCase())) continue;
     }
+    const suppressedMods = candOn ? modalitySuppress.get(`${candOn.owner}/${candOn.name}`.toLowerCase()) : undefined;
     const reasons: string[] = [];
     let relevance = 0;
     let topicHits: string[] = [];
@@ -340,6 +366,7 @@ export async function GET(req: Request) {
     let cosine: number | null = null;
     let centroidCos: number | null = null;
     let matchedFacet: string | null = null;
+    let matchedProvenance: Provenance | null = null;
     let facetLeadsCentroid = false;
     if (projectEmbedding) {
       const candEmbedding = parseStoredEmbedding(c.embedding ?? null);
@@ -349,11 +376,14 @@ export async function GET(req: Request) {
 
         let bestFacetCos = -Infinity;
         let bestFacetLabel: string | null = null;
+        let bestFacetProv: Provenance | null = null;
         for (const f of projectFacets) {
+          if (suppressedMods && f.modality?.length && f.modality.some((m) => suppressedMods.has(m))) continue;
           const fSim = cosineSimilarity(f.vec, candEmbedding);
           if (Number.isFinite(fSim) && fSim > bestFacetCos) {
             bestFacetCos = fSim;
             bestFacetLabel = f.label;
+            bestFacetProv = f.provenance ?? null;
           }
         }
 
@@ -364,6 +394,7 @@ export async function GET(req: Request) {
           cosine = best;
           if (bestFacetLabel !== null && bestFacetCos >= cVal) {
             matchedFacet = bestFacetLabel;
+            matchedProvenance = bestFacetProv;
             reasons.push(`fits your ${bestFacetLabel} capability: ${(bestFacetCos * 100).toFixed(0)}%`);
           } else {
             reasons.push(`semantic similarity: ${(best * 100).toFixed(0)}%`);
@@ -393,7 +424,8 @@ export async function GET(req: Request) {
     }
 
     if (applyFloor && !depMatch) {
-      const clears = cosine !== null ? cosine >= MIN_COSINE : relevance > 0;
+      const bar = MIN_COSINE + (matchedFacet !== null && needsProvenancePremium(matchedProvenance) ? INFERRED_PREMIUM : 0);
+      const clears = cosine !== null ? cosine >= bar : relevance > 0;
       if (!clears) continue;
     }
 
@@ -415,6 +447,7 @@ export async function GET(req: Request) {
       relevance,
       cosine,
       matchedFacet,
+      matchedProvenance,
       depMatch,
     });
   }
@@ -483,6 +516,7 @@ export async function GET(req: Request) {
     promoted: boolean;
     dependencyMatch: boolean;
     projectMatch: string | null;
+    priorContext?: string | null;
   };
 
   const ownOut: OutEntry[] = dedup.map(({ c, r }) => ({
@@ -503,6 +537,7 @@ export async function GET(req: Request) {
     whyShortlisted: c.whyShortlisted,
     cosine: c.cosine as number | null,
     matchedFacet: c.matchedFacet,
+    matchedProvenance: c.matchedProvenance,
     promoted: false,
     dependencyMatch: c.depMatch,
     projectMatch: scopedProject?.slug ?? null,
@@ -616,6 +651,14 @@ export async function GET(req: Request) {
     }));
     for (const { m, repoId } of resolved) {
       if (repoId !== null && excludedRepoIds.has(repoId)) continue;
+      if (m.matchedFacet) {
+        const sup = modalitySuppress.get(m.fullName.toLowerCase());
+        if (sup) {
+          const mods = facetModsByLabel.get(normFacetLabel(m.matchedFacet)) ?? [];
+          if (mods.some((x) => sup.has(x))) continue;
+        }
+      }
+      if (needsProvenancePremium(m.matchedProvenance) && m.cosine < MIN_COSINE + INFERRED_PREMIUM) continue;
       catalogueOut.push({
         candidateId: null,
         repoId,
@@ -650,12 +693,34 @@ export async function GET(req: Request) {
     }
   }
 
+  const COVERED_SORT_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_COVERED_SORT_PENALTY ?? "0.06"));
+  const pastTense: Record<string, string> = { adopt: "adopted", port: "ported", skip: "skipped", defer: "deferred" };
+  const fmtMonth = (d: Date | null) => d ? d.toLocaleDateString("en-GB", { month: "short", year: "numeric" }) : "earlier";
+  const coveredEntries = new Set<OutEntry>();
+  const annotatePrior = (e: OutEntry) => {
+    const notes: string[] = [];
+    for (const h of prior.repoHistory.get(e.repo.toLowerCase()) ?? []) {
+      notes.push(`you ${pastTense[h.verdict] ?? h.verdict} this${h.project ? ` for ${h.project}` : ""} (${fmtMonth(h.at)})${h.oneLine ? ` — ${h.oneLine}` : ""}`);
+    }
+    if (e.matchedFacet) {
+      const cov = prior.coverage.get(normFacetLabel(e.matchedFacet));
+      if (cov && cov.repo.toLowerCase() !== e.repo.toLowerCase()) {
+        notes.push(`you already cover '${e.matchedFacet}' with ${cov.repo} (${pastTense[cov.verdict] ?? cov.verdict} ${fmtMonth(cov.at)}${cov.project ? ` for ${cov.project}` : ""})`);
+        coveredEntries.add(e);
+      }
+    }
+    if (notes.length) e.priorContext = notes.join("; ");
+  };
+  for (const e of [...ownOut, ...feedOut, ...promotedOut, ...catalogueOut]) annotatePrior(e);
+
   const mergedSeen = new Set<number>();
   const mergedNameSeen = new Set<string>();
   const candidatesOut = [...ownOut, ...feedOut, ...promotedOut, ...catalogueOut]
     .sort((a, b) => {
       if (a.dependencyMatch !== b.dependencyMatch) return a.dependencyMatch ? -1 : 1;
-      return (b.cosine ?? -1) - (a.cosine ?? -1);
+      const ac = (a.cosine ?? -1) - (coveredEntries.has(a) ? COVERED_SORT_PENALTY : 0);
+      const bc = (b.cosine ?? -1) - (coveredEntries.has(b) ? COVERED_SORT_PENALTY : 0);
+      return bc - ac;
     })
     .filter((e) => {
       if (e.repoId === null) {
@@ -691,7 +756,7 @@ export async function GET(req: Request) {
       const r = await db.select({ id: schema.repos.id }).from(schema.repos)
         .where(and(eq(schema.repos.owner, a.owner), eq(schema.repos.name, a.name))).get();
       if (r && excludedRepoIds.has(r.id)) continue;
-      candidatesOut.push({
+      const adjEntry: OutEntry = {
         candidateId: null,
         repoId: r?.id ?? null,
         repo: a.fullName,
@@ -712,7 +777,55 @@ export async function GET(req: Request) {
         promoted: false,
         dependencyMatch: false,
         projectMatch: scopedProject.slug,
+      };
+      annotatePrior(adjEntry);
+      candidatesOut.push(adjEntry);
+    }
+  }
+
+  const RECHECK_MIN_DAYS = Math.max(1, parseInt(process.env.REPLEN_RECHECK_MIN_DAYS ?? "90", 10) || 90);
+  const RECHECK_MAX_DAYS = Math.max(RECHECK_MIN_DAYS, parseInt(process.env.REPLEN_RECHECK_MAX_DAYS ?? "270", 10) || 270);
+  const RECHECK_ACTIVE_DAYS = Math.max(1, parseInt(process.env.REPLEN_RECHECK_ACTIVE_DAYS ?? "60", 10) || 60);
+  const RECHECK_COOLOFF_DAYS = Math.max(1, parseInt(process.env.REPLEN_RECHECK_COOLOFF_DAYS ?? "21", 10) || 21);
+  if (scopedProject && applyFloor && candidatesOut.length < ADJ_SHOW_BELOW) {
+    const rechecks = await loadDeferRechecks(auth.userId, {
+      minAgeDays: RECHECK_MIN_DAYS,
+      maxAgeDays: RECHECK_MAX_DAYS,
+      activeWithinDays: RECHECK_ACTIVE_DAYS,
+    });
+    const shownNames = new Set(candidatesOut.map((c) => c.repo.toLowerCase()));
+    const recheckCooloffSince = Date.now() - RECHECK_COOLOFF_DAYS * 24 * 3600 * 1000;
+    for (const rc of rechecks) {
+      if (candidatesOut.length >= limit) break;
+      if (rc.projectSlug !== null && !productSlugs.has(rc.projectSlug)) continue;
+      if (shownNames.has(rc.fullName.toLowerCase())) continue;
+      if (terminalRepoIds.has(rc.repoId)) continue;
+      const lastSurf = lastSurfacedByRepo.get(rc.repoId);
+      if (lastSurf != null && lastSurf > recheckCooloffSince) continue;
+      candidatesOut.push({
+        candidateId: null,
+        repoId: rc.repoId,
+        repo: rc.fullName,
+        title: rc.fullName,
+        url: rc.url,
+        description: rc.description,
+        stars: rc.stars,
+        language: rc.language,
+        license: rc.license,
+        topics: [],
+        repoShape: null,
+        source: "re-checked",
+        postedAt: null,
+        pushedAt: rc.pushedAt?.toISOString() ?? null,
+        whyShortlisted: `re-check: you deferred this in ${fmtMonth(rc.deferredAt)} — it's still actively developed and may be ready now`,
+        cosine: null,
+        matchedFacet: null,
+        promoted: false,
+        dependencyMatch: false,
+        projectMatch: rc.projectSlug ?? scopedProject.slug,
+        priorContext: rc.oneLine ? `your note at the time: ${rc.oneLine}` : null,
       });
+      break;
     }
   }
 
@@ -731,6 +844,8 @@ export async function GET(req: Request) {
     } else if (top.source === "catalogue-adjacent") {
       const topDesc = top.description ? ` — ${top.description.slice(0, 70).replace(/\.$/, "")}` : "";
       displayText = `By the way — \`${top.repo}\` could add ${top.matchedFacet} to this project (adjacent to what you already do)${topDesc}. ${candidatesOut.length} Replen suggestion${candidatesOut.length === 1 ? "" : "s"} for this repo — want me to take a look?`;
+    } else if (top.source === "re-checked") {
+      displayText = `By the way — you deferred \`${top.repo}\` a while back ("not now"); it's still actively developed and may be ready. Want me to take a fresh look?`;
     } else if (top.matchedFacet) {
       const topDesc = top.description ? ` — ${top.description.slice(0, 70).replace(/\.$/, "")}` : "";
       const forWhat = top.matchedRepo ? `your \`${top.matchedRepo}\` repo's ${top.matchedFacet}` : `your ${top.matchedFacet}`;
@@ -739,6 +854,40 @@ export async function GET(req: Request) {
       const simStr = typeof top.cosine === "number" ? ` (~${Math.round(top.cosine * 100)}% match)` : "";
       const topDesc = top.description ? ` — ${top.description.slice(0, 80).replace(/\.$/, "")}` : "";
       displayText = `By the way — ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo. Top: \`${top.repo}\`${simStr}${topDesc}. Want me to triage them?`;
+    }
+  }
+
+  let leapOut: Leap | null = null;
+  if (!displayText && scopedProject && scopedProjectId && applyFloor) {
+    const LEAP_QUIET_DAYS = Math.max(1, parseInt(process.env.REPLEN_LEAP_QUIET_DAYS ?? "30", 10) || 30);
+    const leapKey = (l: Leap) => `${l.kind}:${l.capability}:${l.candidate ?? ""}`;
+    const past = await db
+      .select({ leapKey: schema.leapSurfaces.leapKey, surfacedAt: schema.leapSurfaces.surfacedAt })
+      .from(schema.leapSurfaces)
+      .where(and(
+        eq(schema.leapSurfaces.userId, auth.userId),
+        eq(schema.leapSurfaces.projectId, scopedProjectId),
+      ));
+    const budgetSince = Date.now() - LEAP_QUIET_DAYS * 24 * 3600 * 1000;
+    const withinBudget = !past.some((p) => p.surfacedAt.getTime() > budgetSince);
+    if (withinBudget) {
+      const seenKeys = new Set(past.map((p) => p.leapKey));
+      try {
+        const leaps = await computeLeaps(auth.userId, { scopeProject: scopedProject.slug, limit: 6 });
+        const pick = leaps.find((l) => !seenKeys.has(leapKey(l)));
+        if (pick) {
+          leapOut = pick;
+          displayText = `Nothing new for this repo today — but a connection from your portfolio: ${pick.via}. Want me to take a look?`;
+          await db.insert(schema.leapSurfaces).values({
+            userId: auth.userId,
+            projectId: scopedProjectId,
+            leapKey: leapKey(pick),
+            surfacedAt: new Date(),
+          });
+        }
+      } catch (e) {
+        console.warn("[inventory] quiet-day leap failed (non-fatal):", e);
+      }
     }
   }
 
@@ -754,8 +903,9 @@ export async function GET(req: Request) {
       afterEligibility,
       afterFilter,
       returned: candidatesOut.length,
-      displayText,
+      displayText: withUpgradeNudge(displayText, upgradeNudge),
       candidates: candidatesOut,
+      leap: leapOut,
     },
     { headers: corsHeaders },
   );

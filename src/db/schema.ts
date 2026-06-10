@@ -563,3 +563,17 @@ export const userGraphMeta = sqliteTable("user_graph_meta", {
   edgeCount: integer("edge_count").notNull().default(0),
   builtAt: integer("built_at", { mode: "timestamp" }),
 });
+
+export const leapSurfaces = sqliteTable(
+  "leap_surfaces",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    projectId: integer("project_id").notNull().references(() => projectProfiles.id, { onDelete: "cascade" }),
+    leapKey: text("leap_key").notNull(),
+    surfacedAt: integer("surfaced_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxUserProject: index("idx_leap_surfaces_user_project").on(t.userId, t.projectId, t.surfacedAt),
+  }),
+);
