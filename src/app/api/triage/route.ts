@@ -19,6 +19,7 @@ type TriageBody = {
   matchedFacet?: string;
   facetModality?: string;
   reasonCode?: string;
+  cosine?: number;
 };
 
 const VALID_VERDICTS = ["adopt", "port", "skip", "defer"] as const;
@@ -124,6 +125,7 @@ export async function POST(req: Request) {
       matchedFacet: typeof body.matchedFacet === "string" ? body.matchedFacet.slice(0, 120) : null,
       facetModality: typeof body.facetModality === "string" ? body.facetModality.slice(0, 120) : null,
       reasonCode: body.reasonCode ?? null,
+      matchedCosine: typeof body.cosine === "number" && body.cosine >= -1 && body.cosine <= 1 ? body.cosine : null,
       createdAt: new Date(),
     })
     .returning({ id: schema.triageEvents.id })

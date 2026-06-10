@@ -18,6 +18,10 @@ import { pricingPs, pricingUserTokens } from "@/pricing/surface";
 import { announcementPs } from "@/announcements/surface";
 import { deadlinePs } from "@/announcements/deadlines";
 import { alternativesFor, type Alternative } from "@/lib/alternatives";
+import { loadTasteVector, tasteBoost } from "@/lib/taste";
+import { loadOutcomePriors, priorBoost, sourcePrefix } from "@/lib/outcome-priors";
+import { calibratedFloor } from "@/lib/calibration";
+import { loadRankHints, type RankHints } from "@/graph/coverage";
 import type { Modality, Provenance } from "@/projects/modality";
 
 export async function GET(req: Request) {
@@ -217,6 +221,13 @@ export async function GET(req: Request) {
 
   const modalitySuppress = await loadModalitySuppressions(auth.userId);
   const prior = await loadTriageContext(auth.userId);
+  const hints: RankHints = scopedProject
+    ? await loadRankHints(auth.userId, scopedProject.slug)
+    : { keystoneLabels: new Set<string>(), unfilledLabels: new Set<string>(), relatedSlugs: [] };
+  const taste = scopedProject ? await loadTasteVector(auth.userId, scopedProjectId, hints.relatedSlugs) : null;
+  const outcomePriors = await loadOutcomePriors(auth.userId);
+  const KEYSTONE_BOOST = Math.max(0, parseFloat(process.env.REPLEN_KEYSTONE_BOOST ?? "0.02"));
+  const BLINDSPOT_BOOST = Math.max(0, parseFloat(process.env.REPLEN_BLINDSPOT_BOOST ?? "0.02"));
 
   const eligibilityCtx = {
     detectedLanguages: auth.settings.detectedLanguages ?? null,
@@ -319,6 +330,7 @@ export async function GET(req: Request) {
 
   const MIN_COSINE = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_MIN_COSINE ?? "0.48")));
   const applyFloor = !!scopedProject && filterMode !== "zero-knowledge";
+  const projectFloor = applyFloor ? await calibratedFloor(auth.userId, scopedProjectId, MIN_COSINE) : MIN_COSINE;
   const INFERRED_PREMIUM = Math.max(0, parseFloat(process.env.REPLEN_INFERRED_FACET_PREMIUM ?? "0.07"));
   const needsProvenancePremium = (p: Provenance | null | undefined) => p === "inferred" || p === "ambiguous";
 
@@ -331,6 +343,7 @@ export async function GET(req: Request) {
     matchedFacet: string | null;
     matchedProvenance: Provenance | null;
     depMatch: boolean;
+    rank: number;
   };
   const filtered: ScoredRow[] = [];
   const isFeedSrc = (src: string) =>
@@ -372,8 +385,10 @@ export async function GET(req: Request) {
     let matchedFacet: string | null = null;
     let matchedProvenance: Provenance | null = null;
     let facetLeadsCentroid = false;
+    let candVec: number[] | null = null;
     if (projectEmbedding) {
       const candEmbedding = parseStoredEmbedding(c.embedding ?? null);
+      candVec = candEmbedding;
       if (candEmbedding) {
         const cSim = cosineSimilarity(projectEmbedding, candEmbedding);
         if (Number.isFinite(cSim)) centroidCos = cSim;
@@ -428,7 +443,7 @@ export async function GET(req: Request) {
     }
 
     if (applyFloor && !depMatch) {
-      const bar = MIN_COSINE + (matchedFacet !== null && needsProvenancePremium(matchedProvenance) ? INFERRED_PREMIUM : 0);
+      const bar = projectFloor + (matchedFacet !== null && needsProvenancePremium(matchedProvenance) ? INFERRED_PREMIUM : 0);
       const clears = cosine !== null ? cosine >= bar : relevance > 0;
       if (!clears) continue;
     }
@@ -445,6 +460,16 @@ export async function GET(req: Request) {
       continue;
     }
 
+    let rank = cosine ?? -1;
+    rank += tasteBoost(candVec, taste);
+    rank += priorBoost(outcomePriors.source, sourcePrefix(c.source));
+    if (matchedFacet) {
+      rank += priorBoost(outcomePriors.facet, matchedFacet);
+      const nf = normFacetLabel(matchedFacet);
+      if (hints.keystoneLabels.has(nf)) rank += KEYSTONE_BOOST;
+      if (hints.unfilledLabels.has(nf)) rank += BLINDSPOT_BOOST;
+    }
+
     filtered.push({
       ...c,
       whyShortlisted: reasons.join("; ") || "candidate eligible",
@@ -453,11 +478,12 @@ export async function GET(req: Request) {
       matchedFacet,
       matchedProvenance,
       depMatch,
+      rank,
     });
   }
 
   filtered.sort((a, b) => {
-    if (a.cosine !== null && b.cosine !== null) return b.cosine - a.cosine;
+    if (a.cosine !== null && b.cosine !== null) return b.rank - a.rank;
     if (a.cosine !== null) return -1;
     if (b.cosine !== null) return 1;
     if (b.relevance !== a.relevance) return b.relevance - a.relevance;
@@ -524,6 +550,11 @@ export async function GET(req: Request) {
     alternatives?: Alternative[];
   };
 
+  const entryRank = new Map<OutEntry, number>();
+  const isCopyleft = (license: string | null) =>
+    !!license && /^(agpl|gpl|sspl)/i.test(license) && !/^lgpl/i.test(license);
+  const copyleftNote = "; copyleft licence — check compatibility before adopting/vendoring";
+
   const ownOut: OutEntry[] = dedup.map(({ c, r }) => ({
     candidateId: c.id as number | null,
     repoId: r!.id,
@@ -539,7 +570,7 @@ export async function GET(req: Request) {
     source: c.source,
     postedAt: c.postedAt?.toISOString() ?? null,
     pushedAt: r!.pushedAt?.toISOString() ?? null,
-    whyShortlisted: c.whyShortlisted,
+    whyShortlisted: c.whyShortlisted + (isCopyleft(r!.license) ? copyleftNote : ""),
     cosine: c.cosine as number | null,
     matchedFacet: c.matchedFacet,
     matchedProvenance: c.matchedProvenance,
@@ -547,6 +578,7 @@ export async function GET(req: Request) {
     dependencyMatch: c.depMatch,
     projectMatch: scopedProject?.slug ?? null,
   }));
+  ownOut.forEach((e, i) => entryRank.set(e, dedup[i].c.rank));
 
   const feedOut: OutEntry[] = [];
   const feedSeen = new Set<string>();
@@ -640,7 +672,7 @@ export async function GET(req: Request) {
     const matches = await catalogueMatches({
       projectEmbedding,
       projectFacets,
-      minCosine: MIN_COSINE,
+      minCosine: projectFloor,
       competitorCentroid: COMPETITOR_CENTROID,
       facetLead: FACET_LEAD,
       excludeFullNames: alreadyShown,
@@ -648,6 +680,7 @@ export async function GET(req: Request) {
       knownDeps: productDeps,
       coveredFacets,
       limit,
+      tasteVec: taste,
     });
     const resolved = await Promise.all(matches.map(async (m) => {
       const r = await db.select({ id: schema.repos.id }).from(schema.repos)
@@ -663,7 +696,7 @@ export async function GET(req: Request) {
           if (mods.some((x) => sup.has(x))) continue;
         }
       }
-      if (needsProvenancePremium(m.matchedProvenance) && m.cosine < MIN_COSINE + INFERRED_PREMIUM) continue;
+      if (needsProvenancePremium(m.matchedProvenance) && m.cosine < projectFloor + INFERRED_PREMIUM) continue;
       catalogueOut.push({
         candidateId: null,
         repoId,
@@ -695,6 +728,16 @@ export async function GET(req: Request) {
         dependencyMatch: false,
         projectMatch: m.matchedRepo ?? scopedProject.slug,
       });
+      const pushed = catalogueOut[catalogueOut.length - 1];
+      if (isCopyleft(m.license)) pushed.whyShortlisted += copyleftNote;
+      let cRank = m.cosine + (m.tasteAdj ?? 0) + priorBoost(outcomePriors.source, "catalogue");
+      if (m.matchedFacet) {
+        cRank += priorBoost(outcomePriors.facet, m.matchedFacet);
+        const nf = normFacetLabel(m.matchedFacet);
+        if (hints.keystoneLabels.has(nf)) cRank += KEYSTONE_BOOST;
+        if (hints.unfilledLabels.has(nf)) cRank += BLINDSPOT_BOOST;
+      }
+      entryRank.set(pushed, cRank);
     }
   }
 
@@ -718,14 +761,21 @@ export async function GET(req: Request) {
   };
   for (const e of [...ownOut, ...feedOut, ...promotedOut, ...catalogueOut]) annotatePrior(e);
 
+  const STALE_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_STALE_PENALTY ?? "0.04"));
+  const staleCutoff = Date.now() - 18 * 30 * 86400e3;
+  const isStale = (e: OutEntry) =>
+    !e.dependencyMatch && e.pushedAt != null && Date.parse(e.pushedAt) < staleCutoff;
+  const rankOf = (e: OutEntry) =>
+    (entryRank.get(e) ?? (e.cosine ?? -1))
+    - (coveredEntries.has(e) ? COVERED_SORT_PENALTY : 0)
+    - (isStale(e) ? STALE_PENALTY : 0);
+
   const mergedSeen = new Set<number>();
   const mergedNameSeen = new Set<string>();
   const candidatesOut = [...ownOut, ...feedOut, ...promotedOut, ...catalogueOut]
     .sort((a, b) => {
       if (a.dependencyMatch !== b.dependencyMatch) return a.dependencyMatch ? -1 : 1;
-      const ac = (a.cosine ?? -1) - (coveredEntries.has(a) ? COVERED_SORT_PENALTY : 0);
-      const bc = (b.cosine ?? -1) - (coveredEntries.has(b) ? COVERED_SORT_PENALTY : 0);
-      return bc - ac;
+      return rankOf(b) - rankOf(a);
     })
     .filter((e) => {
       if (e.repoId === null) {
@@ -987,7 +1037,7 @@ export async function GET(req: Request) {
       productRepos: productRepoCount,
       days,
       windowReason,
-      minCosine: applyFloor ? MIN_COSINE : null,
+      minCosine: applyFloor ? projectFloor : null,
       totalConsidered,
       afterEligibility,
       afterFilter,

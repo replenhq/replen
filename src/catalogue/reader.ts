@@ -29,6 +29,7 @@ export type CatalogueMatch = {
   matchedRepo: string | null;
   ageDays: number | null;
   rising: boolean;
+  tasteAdj?: number;
 };
 
 const PLATFORM_LOCKED = new Set(["java", "kotlin", "swift", "objective-c", "objective-c++", "dart", "c#", "scala", "groovy"]);
@@ -87,8 +88,10 @@ export async function catalogueMatches(opts: {
   knownDeps: Set<string>;
   coveredFacets: Set<string>;
   limit: number;
+  tasteVec?: number[] | null;
 }): Promise<CatalogueMatch[]> {
-  const { projectEmbedding, projectFacets, minCosine, competitorCentroid, facetLead, excludeFullNames, projectLanguages, knownDeps, coveredFacets, limit } = opts;
+  const { projectEmbedding, projectFacets, minCosine, competitorCentroid, facetLead, excludeFullNames, projectLanguages, knownDeps, coveredFacets, limit, tasteVec } = opts;
+  const TASTE_W = Math.max(0, parseFloat(process.env.REPLEN_TASTE_BOOST ?? "0.05"));
   if (!projectEmbedding && projectFacets.length === 0) return [];
 
   const rows = await db
@@ -152,16 +155,23 @@ export async function catalogueMatches(opts: {
 
     const ageDays = r.createdAt ? Math.floor((Date.now() - r.createdAt.getTime()) / 86_400_000) : null;
     const recencyEligible = RISING_KINDS.has(kind);
+    let tasteAdj = 0;
+    if (tasteVec) {
+      const t = cosineSimilarity(tasteVec, emb);
+      if (Number.isFinite(t)) tasteAdj = Math.max(0, t) * TASTE_W;
+    }
     out.push({
       fullName: r.fullName, owner: r.owner, name: r.name, description: r.description,
       url: r.url, stars: r.stars, language: r.primaryLanguage, license: r.license,
       topics, repoShape: r.repoShape, cosine, matchedFacet, matchedProvenance, matchedRepo,
       ageDays, rising: recencyEligible && ageDays != null && ageDays <= RISING_MONTHS * 30,
+      tasteAdj,
     });
   }
 
   const score = (m: CatalogueMatch) =>
     m.cosine
+    + (m.tasteAdj ?? 0)
     + (m.rising ? recencyBoost(m.ageDays) : 0)
     - languagePenalty(projectLanguages, m.language)
     - commodityPenalty(m.name, m.description, m.topics)
