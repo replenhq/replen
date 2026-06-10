@@ -7,10 +7,10 @@ import type { RepoShape } from "@/fetchers/repo-shape";
 import { cosineSimilarity, parseStoredEmbedding, parseStoredFacetEmbeddings, type FacetEmbedding } from "@/lib/embeddings";
 import { catalogueMatches, adjacentMatches } from "@/catalogue/reader";
 import { deriveProductKey } from "@/projects/product-key";
-import { isNoiseFacetLabel } from "@/projects/doc-sections";
+import { isGenericInfraFacetLabel, isNoiseFacetLabel } from "@/projects/doc-sections";
 import { globalDemoteThresholds, isGloballyDemoted } from "@/lib/repo-quality";
 import { findSimilarProjectPromotions } from "@/lib/cross-user-promote";
-import { parseTechSummaryDeps, vendorForDep } from "@/fetchers/stack-watch/registry";
+import { parseDepVersionNames, parseTechSummaryDeps, vendorForDep } from "@/fetchers/stack-watch/registry";
 import { clientUpgradeNudge, withUpgradeNudge } from "@/lib/client-version";
 import { loadModalitySuppressions, loadTriageContext, loadDeferRechecks, normFacetLabel } from "@/lib/triage-memory";
 import { computeLeaps, type Leap } from "@/graph/leaps";
@@ -274,6 +274,7 @@ export async function GET(req: Request) {
     : [];
   let productRepoCount = 1;
   const productDeps = new Set<string>(parseTechSummaryDeps(scopedProject?.techSummary ?? null));
+  for (const d of parseDepVersionNames(scopedProject?.depVersions ?? null)) productDeps.add(d);
   const normName = (s: string) => s.toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
   const dropFacetNorms = new Set<string>();
   const addDropName = (s?: string | null) => {
@@ -291,7 +292,7 @@ export async function GET(req: Request) {
     const productKey = scopedProject.productKey ?? deriveProductKey(scopedProject.githubFullName);
     if (productKey) {
       const siblings = await db
-        .select({ slug: schema.projectProfiles.slug, githubFullName: schema.projectProfiles.githubFullName, facetEmbeddings: schema.projectProfiles.facetEmbeddings, productKey: schema.projectProfiles.productKey, techSummary: schema.projectProfiles.techSummary })
+        .select({ slug: schema.projectProfiles.slug, githubFullName: schema.projectProfiles.githubFullName, facetEmbeddings: schema.projectProfiles.facetEmbeddings, productKey: schema.projectProfiles.productKey, techSummary: schema.projectProfiles.techSummary, depVersions: schema.projectProfiles.depVersions })
         .from(schema.projectProfiles)
         .where(and(
           eq(schema.projectProfiles.userId, auth.userId),
@@ -308,6 +309,7 @@ export async function GET(req: Request) {
           projectFacets.push({ ...f, repo: s.slug });
         }
         for (const d of parseTechSummaryDeps(s.techSummary)) productDeps.add(d);
+        for (const d of parseDepVersionNames(s.depVersions)) productDeps.add(d);
         addDropName(s.slug);
         addDropName(s.githubFullName?.split("/")[1] ?? null);
       }
@@ -329,6 +331,9 @@ export async function GET(req: Request) {
       goalLabels.add(normFacetLabel(g.label));
     }
   }
+  const probeFacets = projectFacets.filter(
+    (f) => !isGenericInfraFacetLabel(f.label) || goalLabels.has(normFacetLabel(f.label)),
+  );
   const facetModsByLabel = new Map<string, Modality[]>();
   for (const f of projectFacets) {
     if (!f.modality?.length) continue;
@@ -343,6 +348,7 @@ export async function GET(req: Request) {
     const v = vendorForDep(d);
     if (v) { knownRepoFullNames.add(v.githubRepo.toLowerCase()); coveredFacets.add(normLabel(v.name)); }
   }
+  const productDepsNorm = new Set([...productDeps].map((d) => normLabel(d)));
   const COMPETITOR_CENTROID = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_COMPETITOR_CENTROID ?? "0.5")));
   const FACET_LEAD = Math.max(0, parseFloat(process.env.REPLEN_FACET_LEAD ?? "0.04"));
   const ADJ_LO = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_ADJ_LO ?? "0.58")));
@@ -375,6 +381,7 @@ export async function GET(req: Request) {
     const candOn = c.githubUrl ? extractOwnerName(c.githubUrl) : null;
     if (productDeps.size > 0 && !isFeedSrc(c.source) && candOn) {
       if (productDeps.has(candOn.name.toLowerCase()) || productDeps.has(candOn.owner.toLowerCase())
+        || productDepsNorm.has(normLabel(candOn.name))
         || knownRepoFullNames.has(`${candOn.owner}/${candOn.name}`.toLowerCase())) continue;
     }
     const suppressedMods = candOn ? modalitySuppress.get(`${candOn.owner}/${candOn.name}`.toLowerCase()) : undefined;
@@ -424,7 +431,7 @@ export async function GET(req: Request) {
         let bestFacetCos = -Infinity;
         let bestFacetLabel: string | null = null;
         let bestFacetProv: Provenance | null = null;
-        for (const f of projectFacets) {
+        for (const f of probeFacets) {
           if (suppressedMods && f.modality?.length && f.modality.some((m) => suppressedMods.has(m))) continue;
           const fSim = cosineSimilarity(f.vec, candEmbedding);
           if (Number.isFinite(fSim) && fSim > bestFacetCos) {
@@ -694,13 +701,13 @@ export async function GET(req: Request) {
   }
 
   let catalogueOut: OutEntry[] = [];
-  if (scopedProject && applyFloor && projectFacets.length >= MIN_FACETS_FOR_CATALOGUE) {
+  if (scopedProject && applyFloor && probeFacets.length >= MIN_FACETS_FOR_CATALOGUE) {
     const alreadyShown = new Set<string>(knownRepoFullNames);
     for (const o of [...ownOut, ...feedOut, ...promotedOut]) if (o.repo) alreadyShown.add(o.repo.toLowerCase());
     if (scopedProject.githubFullName) alreadyShown.add(scopedProject.githubFullName.toLowerCase());
     const matches = await catalogueMatches({
       projectEmbedding,
-      projectFacets,
+      projectFacets: probeFacets,
       minCosine: projectFloor,
       competitorCentroid: COMPETITOR_CENTROID,
       facetLead: FACET_LEAD,
@@ -821,12 +828,12 @@ export async function GET(req: Request) {
     })
     .slice(0, limit);
 
-  if (scopedProject && applyFloor && projectFacets.length >= MIN_FACETS_FOR_CATALOGUE && ADJ_MAX > 0 && candidatesOut.length < ADJ_SHOW_BELOW) {
+  if (scopedProject && applyFloor && probeFacets.length >= MIN_FACETS_FOR_CATALOGUE && ADJ_MAX > 0 && candidatesOut.length < ADJ_SHOW_BELOW) {
     const ownedCaps = new Set(projectFacets.map((f) => f.label.toLowerCase()));
     const shownNames = new Set(candidatesOut.map((c) => c.repo.toLowerCase()));
     if (scopedProject.githubFullName) shownNames.add(scopedProject.githubFullName.toLowerCase());
     const adj = await adjacentMatches({
-      projectFacets,
+      projectFacets: probeFacets,
       ownedCapabilities: ownedCaps,
       projectLanguages,
       excludeFullNames: shownNames,
@@ -1012,23 +1019,36 @@ export async function GET(req: Request) {
         .values({ userId: auth.userId, deadlineId, phase, surfacedAt: nowTs }).onConflictDoNothing();
       const recordPricing = (changeId: number) => db.insert(schema.pricingSurfaces)
         .values({ userId: auth.userId, changeId, surfacedAt: nowTs }).onConflictDoNothing();
+      const atlasLink = async (token: string | null | undefined): Promise<string> => {
+        if (!token) return "";
+        const tn = await db.select({ id: schema.graphNodes.id }).from(schema.graphNodes)
+          .where(and(
+            eq(schema.graphNodes.userId, auth.userId),
+            eq(schema.graphNodes.kind, "tool"),
+            sql`LOWER(${schema.graphNodes.nodeKey}) = ${token.toLowerCase()}`,
+          )).get();
+        if (!tn) return "";
+        const base = (process.env.CLI_PUBLIC_BASE_URL ?? "https://app.replen.dev").replace(/\/+$/, "");
+        return ` Where you use it: ${base}/atlas?node=${encodeURIComponent(`tool:${token.toLowerCase()}`)}`;
+      };
       const appendPs = (line: string) => {
         displayText = displayText ? `${displayText}\n\nP.s. ${line}` : `P.s. ${line}`;
       };
       if (announcement?.critical) {
-        displayText = displayText ? `${announcement.line}\n\n${displayText}` : announcement.line;
+        const lead = `${announcement.line}${await atlasLink(announcement.token)}`;
+        displayText = displayText ? `${lead}\n\n${displayText}` : lead;
         await recordAnnouncement(announcement.eventId);
       } else if (deadline?.urgent) {
-        appendPs(deadline.line);
+        appendPs(`${deadline.line}${await atlasLink(deadline.token)}`);
         await recordDeadline(deadline.deadlineId, deadline.phase);
       } else if (pricing) {
-        appendPs(pricing.line);
+        appendPs(`${pricing.line}${await atlasLink(pricing.token)}`);
         await recordPricing(pricing.changeId);
       } else if (deadline) {
-        appendPs(deadline.line);
+        appendPs(`${deadline.line}${await atlasLink(deadline.token)}`);
         await recordDeadline(deadline.deadlineId, deadline.phase);
       } else if (announcement) {
-        appendPs(announcement.line);
+        appendPs(`${announcement.line}${await atlasLink(announcement.token)}`);
         await recordAnnouncement(announcement.eventId);
       }
     } catch (e) {

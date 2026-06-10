@@ -85,3 +85,18 @@ export function parseTechSummaryDeps(techSummary: string | null): Set<string> {
   }
   return out;
 }
+
+export function parseDepVersionNames(depVersions: string | null): Set<string> {
+  const out = new Set<string>();
+  if (!depVersions) return out;
+  try {
+    const obj = JSON.parse(depVersions) as unknown;
+    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+      for (const k of Object.keys(obj)) {
+        const d = k.trim().toLowerCase();
+        if (d) out.add(d);
+      }
+    }
+  } catch { }
+  return out;
+}

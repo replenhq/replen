@@ -7,8 +7,9 @@ import { AtlasGraph, type GNode, type GEdge } from "./AtlasGraph";
 
 export const dynamic = "force-dynamic";
 
-export default async function AtlasPage() {
+export default async function AtlasPage({ searchParams }: { searchParams: Promise<{ node?: string }> }) {
   const user = await requireUser();
+  const { node: focusNode } = await searchParams;
   const [rawNodes, rawEdges, overlay, mapPoints] = await Promise.all([
     db.select({ id: schema.graphNodes.id, kind: schema.graphNodes.kind, nodeKey: schema.graphNodes.nodeKey, label: schema.graphNodes.label, data: schema.graphNodes.data })
       .from(schema.graphNodes).where(eq(schema.graphNodes.userId, user.id)),
@@ -67,7 +68,7 @@ export default async function AtlasPage() {
         </span>
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>
-        {nodes.length > 0 ? <AtlasGraph nodes={nodes} edges={edges} mapPos={mapPos} /> : null}
+        {nodes.length > 0 ? <AtlasGraph nodes={nodes} edges={edges} mapPos={mapPos} initialFocus={focusNode ?? null} /> : null}
       </div>
     </main>
   );

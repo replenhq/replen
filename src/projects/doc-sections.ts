@@ -24,6 +24,21 @@ export function isNoiseFacetLabel(label: string): boolean {
   return false;
 }
 
+const INFRA_CORE =
+  "(aws s3|amazon s3|s3|object storage|blob storage|file uploads?|file storage|" +
+  "docker( compose)?|dockerfile|containeri[sz]ation|kubernetes|k8s|helm|" +
+  "ci ?/? ?cd|continuous (integration|delivery|deployment)|github actions|gitlab ci|" +
+  "terraform|infrastructure as code|deployment|devops|cloud infrastructure|" +
+  "nginx|reverse proxy|load balancing|environment variables?|configuration|secrets management)";
+const GENERIC_INFRA_RE = new RegExp(
+  `^${INFRA_CORE}( (integration|support|setup|config(uration)?|storage|hosting|pipeline|workflows?|deployment|management|automation))?$`,
+  "i",
+);
+export function isGenericInfraFacetLabel(label: string): boolean {
+  const l = label.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  return GENERIC_INFRA_RE.test(l);
+}
+
 type RawSection = { heading: string; body: string };
 
 function parseMarkdownSections(md: string): RawSection[] {

@@ -7,7 +7,7 @@ const SURFACE_WINDOW_DAYS = Math.max(1, parseInt(process.env.REPLEN_PRICING_SURF
 export const pricingUserTokens = (productDeps: Set<string>, tags: Set<string>): Set<string> =>
   userToolTokens(productDeps, tags);
 
-export type PricingPs = { changeId: number; line: string };
+export type PricingPs = { changeId: number; line: string; token: string | null };
 
 export async function pricingPs(userId: number, userTokens: Set<string>): Promise<PricingPs | null> {
   if (userTokens.size === 0) return null;
@@ -71,5 +71,7 @@ export async function pricingPs(userId: number, userTokens: Set<string>): Promis
       ? `${name} changed pricing on YOUR plan (${c.summary}) — worth a look.`
       : `${name} updated their pricing (${c.summary}) — worth a look.`
     : `${name}'s pricing page changed — worth a look.`;
-  return { changeId: c.id, line };
+  let cToks: string[] = [];
+  try { cToks = JSON.parse(c.detectTokens ?? "[]"); } catch { }
+  return { changeId: c.id, line, token: cToks.find((t) => userTokens.has(t)) ?? null };
 }
