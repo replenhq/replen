@@ -790,6 +790,61 @@ export const queuedActions = sqliteTable(
   }),
 );
 
+export const toolPrefs = sqliteTable(
+  "tool_prefs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    tool: text("tool").notNull(),
+    plan: text("plan"),
+    migrateOff: integer("migrate_off", { mode: "boolean" }).notNull().default(false),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({ uniqUserTool: uniqueIndex("uniq_tool_pref").on(t.userId, t.tool) }),
+);
+
+export const capabilityGoals = sqliteTable(
+  "capability_goals",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    projectSlug: text("project_slug"),
+    label: text("label").notNull(),
+    descriptor: text("descriptor"),
+    status: text("status").notNull().default("active"),
+    embedding: text("embedding"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    resolvedAt: integer("resolved_at", { mode: "timestamp" }),
+  },
+  (t) => ({ idxUserStatus: index("idx_capability_goals_user").on(t.userId, t.status) }),
+);
+
+export const capabilityCurations = sqliteTable(
+  "capability_curations",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    normLabel: text("norm_label").notNull(),
+    action: text("action").notNull(),
+    target: text("target"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({ uniqUserLabel: uniqueIndex("uniq_capability_curation").on(t.userId, t.normLabel) }),
+);
+
+export const nodeNotes = sqliteTable(
+  "node_notes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    nodeKey: text("node_key").notNull(),
+    note: text("note").notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({ uniqUserNode: uniqueIndex("uniq_node_note").on(t.userId, t.kind, t.nodeKey) }),
+);
+
 export const briefLog = sqliteTable(
   "brief_log",
   {

@@ -19,7 +19,8 @@ export type RecallDecision = {
   score: number | null; effort: string | null; oneLine: string | null; at: string | null; relevance: number;
 };
 export type RecallReport = { project: string; snippet: string; relevance: number };
-export type RecallResult = { query: string; capabilities: RecallCapability[]; decisions: RecallDecision[]; reports: RecallReport[] };
+export type RecallNote = { kind: string; nodeKey: string; note: string };
+export type RecallResult = { query: string; capabilities: RecallCapability[]; decisions: RecallDecision[]; reports: RecallReport[]; notes: RecallNote[] };
 
 export async function recall(userId: number, opts: { query: string; verdict?: string; limit?: number }): Promise<RecallResult> {
   const limit = opts.limit ?? 8;
@@ -115,5 +116,13 @@ export async function recall(userId: number, opts: { query: string; verdict?: st
   }
   decisions.sort((a, b) => b.relevance - a.relevance).splice(limit);
 
-  return { query: opts.query, capabilities, decisions, reports };
+  const noteRows = await db.select().from(schema.nodeNotes).where(eq(schema.nodeNotes.userId, userId));
+  const notes: RecallNote[] = noteRows
+    .map((n) => ({ n, rel: keywordHits(n.note, toks) + keywordHits(n.nodeKey, toks) * 2 }))
+    .filter((x) => x.rel > 0)
+    .sort((a, b) => b.rel - a.rel)
+    .slice(0, 4)
+    .map((x) => ({ kind: x.n.kind, nodeKey: x.n.nodeKey, note: x.n.note }));
+
+  return { query: opts.query, capabilities, decisions, reports, notes };
 }
