@@ -20,6 +20,20 @@ import type { Fetcher } from "./types";
 import type { UserConfig } from "../scheduler/user-config";
 import { withRunConfig } from "../analyzer/run-context";
 
+const FETCHER_TIMEOUT_MS = Math.max(5_000, parseInt(process.env.REPLEN_FETCHER_TIMEOUT_MS ?? "45000", 10) || 45_000);
+
+function withFetcherTimeout<T>(p: Promise<T>, fallback: T, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn(`[fetch] ${label} timed out after ${FETCHER_TIMEOUT_MS}ms — skipping this source for the run`);
+      resolve(fallback);
+    }, FETCHER_TIMEOUT_MS);
+  });
+  void p.then(() => clearTimeout(timer), () => clearTimeout(timer));
+  return Promise.race([p.catch(() => fallback), timeout]);
+}
+
 const DISCOVERED_FETCHERS: Fetcher[] = [
   hnFetcher,
   redditFetcher,
@@ -71,7 +85,7 @@ async function runFetchersInner(userId: number, cfg: UserConfig, fetchers: Fetch
   const results = await Promise.all(
     fetchers.map(async (f) => {
       try {
-        const items = await f.run(ctx);
+        const items = await withFetcherTimeout(f.run(ctx), [], `user=${userId} ${f.name}`);
         console.log(`[fetch] user=${userId} ${f.name}: ${items.length} items`);
         return items;
       } catch (e) {
