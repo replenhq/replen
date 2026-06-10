@@ -76,7 +76,8 @@ export async function recall(userId: number, opts: { query: string; verdict?: st
         });
       }
     }
-    reports.sort((a, b) => b.relevance - a.relevance).splice(3);
+    reports.sort((a, b) => b.relevance - a.relevance);
+    reports.length = Math.min(reports.length, 3);
   }
 
   const events = await db.select({
@@ -114,7 +115,8 @@ export async function recall(userId: number, opts: { query: string; verdict?: st
       at: e.createdAt?.toISOString() ?? null, relevance: rel,
     });
   }
-  decisions.sort((a, b) => b.relevance - a.relevance).splice(limit);
+  decisions.sort((a, b) => b.relevance - a.relevance);
+  decisions.length = Math.min(decisions.length, limit);
 
   const noteRows = await db.select().from(schema.nodeNotes).where(eq(schema.nodeNotes.userId, userId));
   const notes: RecallNote[] = noteRows

@@ -48,6 +48,9 @@ export function AtlasGraph({ nodes, edges, mapPos }: { nodes: GNode[]; edges: GE
   const reheatRef = useRef(false);
   const scatterRef = useRef(false);
   const selRef = useRef<number | null>(null);
+  const camRef = useRef<{ x: number; y: number; scale: number } | null>(null);
+  const orbitRef = useRef<{ yaw: number; pitch: number }>({ yaw: 0, pitch: 0 });
+  const posRef = useRef<Map<number, { x: number; y: number; z: number }>>(new Map());
 
   useEffect(() => {
     const _cv = canvasRef.current; if (!_cv) return;
@@ -60,13 +63,22 @@ export function AtlasGraph({ nodes, edges, mapPos }: { nodes: GNode[]; edges: GE
     for (const e of validEdges) { (neighbors.get(e.src) ?? neighbors.set(e.src, new Set()).get(e.src)!).add(e.dst); (neighbors.get(e.dst) ?? neighbors.set(e.dst, new Set()).get(e.dst)!).add(e.src); }
 
     const pos = new Map<number, P>();
-    nodes.forEach((n, i) => { const a = (i / nodes.length) * Math.PI * 2; const r = 200 + (i % 7) * 40; pos.set(n.id, { x: Math.cos(a) * r, y: Math.sin(a) * r, z: ((i * 37) % 240) - 120, vx: 0, vy: 0, vz: 0 }); });
+    const prevPos = posRef.current;
+    nodes.forEach((n, i) => {
+      const prev = prevPos.get(n.id);
+      if (prev) { pos.set(n.id, { x: prev.x, y: prev.y, z: prev.z, vx: 0, vy: 0, vz: 0 }); return; }
+      const a = (i / nodes.length) * Math.PI * 2; const r = 200 + (i % 7) * 40;
+      pos.set(n.id, { x: Math.cos(a) * r, y: Math.sin(a) * r, z: ((i * 37) % 240) - 120, vx: 0, vy: 0, vz: 0 });
+    });
+    posRef.current = pos as unknown as Map<number, { x: number; y: number; z: number }>;
+    const reinit = camRef.current != null;
     const radius = (n: GNode) => (n.kind === "project" ? 7 : n.kind === "product" ? 8 : n.kind === "tool" ? 3.5 : n.keystone ? 6 : 3) + Math.min(4, n.degree * 0.15);
 
-    let cam = { x: 0, y: 0, scale: 0.9 };
-    let yaw = 0, pitch = 0;
+    let cam = camRef.current ?? { x: 0, y: 0, scale: 0.9 };
+    camRef.current = cam;
+    let yaw = orbitRef.current.yaw, pitch = orbitRef.current.pitch;
     const PERSP = 1100;
-    let alpha = 1;
+    let alpha = reinit ? 0.05 : 1;
     let hovered: GNode | null = null;
     let raf = 0;
     const t0 = performance.now();
@@ -104,7 +116,7 @@ export function AtlasGraph({ nodes, edges, mapPos }: { nodes: GNode[]; edges: GE
       return out;
     };
 
-    function resize() { const dpr = window.devicePixelRatio || 1; const r = cv.getBoundingClientRect(); cv.width = r.width * dpr; cv.height = r.height * dpr; cx.setTransform(dpr, 0, 0, dpr, 0, 0); cam.x = r.width / 2; cam.y = r.height / 2; }
+    function resize() { const dpr = window.devicePixelRatio || 1; const r = cv.getBoundingClientRect(); cv.width = r.width * dpr; cv.height = r.height * dpr; cx.setTransform(dpr, 0, 0, dpr, 0, 0); if (!reinit) { cam.x = r.width / 2; cam.y = r.height / 2; } }
     resize(); window.addEventListener("resize", resize);
 
     const mapTarget = (id: number) => mapPos[id];
@@ -255,7 +267,7 @@ export function AtlasGraph({ nodes, edges, mapPos }: { nodes: GNode[]; edges: GE
         if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
         if (dim3Ref.current) {
           if (ev.shiftKey) { cam.x += dx; cam.y += dy; }
-          else { yaw += dx * 0.005; pitch = Math.max(-1.4, Math.min(1.4, pitch + dy * 0.005)); userOrbited = true; }
+          else { yaw += dx * 0.005; pitch = Math.max(-1.4, Math.min(1.4, pitch + dy * 0.005)); orbitRef.current = { yaw, pitch }; userOrbited = true; }
         } else {
           cam.x += dx; cam.y += dy;
         }

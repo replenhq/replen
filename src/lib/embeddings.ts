@@ -111,6 +111,14 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return dot;
 }
 
+export function normalizeVec(v: number[]): number[] {
+  let mag = 0;
+  for (let i = 0; i < v.length; i++) mag += v[i] * v[i];
+  mag = Math.sqrt(mag);
+  if (!Number.isFinite(mag) || mag === 0) return v;
+  return v.map((x) => x / mag);
+}
+
 export function parseStoredEmbedding(raw: string | null | undefined): number[] | null {
   if (!raw) return null;
   try {

@@ -30,11 +30,8 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   const sourceProvider = dt.source_sign_in_provider ?? "";
   const provider = dt.firebase?.sign_in_provider ?? "";
   const isOAuthVerified =
-    "github.com" in identities ||
     "google.com" in identities ||
-    sourceProvider === "github.com" ||
     sourceProvider === "google.com" ||
-    provider === "github.com" ||
     provider === "google.com";
   const emailVerified = Boolean(dt.email_verified) || isOAuthVerified;
   const displayName = (tokens.decodedToken.name as string) ?? null;
