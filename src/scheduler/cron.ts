@@ -4,13 +4,16 @@ import { archiveOldHiddenForAllUsers } from "./aging";
 import { runPricingScrape } from "../pricing/scrape";
 import { runAnnouncementScrape } from "../announcements/scrape";
 import { runEolSync } from "../announcements/deadlines";
+import { processCriticalAlerts } from "../brief/alerts";
+import { runWeeklyBriefs } from "../brief/weekly";
 
 const schedule = process.env.DIGEST_CRON ?? "0 6 * * *";
 const agingSchedule = process.env.DIGEST_AGING_CRON ?? "30 3 * * *";
 const pricingSchedule = process.env.REPLEN_PRICING_CRON ?? "15 4 * * *";
 const announceSchedule = process.env.REPLEN_ANNOUNCE_CRON ?? "0 5 * * *";
+const briefSchedule = process.env.REPLEN_BRIEF_CRON ?? "0 7 * * 1";
 
-console.log(`[cron] scheduled: pipeline=${schedule}  aging=${agingSchedule}  pricing=${pricingSchedule}  announce=${announceSchedule}`);
+console.log(`[cron] scheduled: pipeline=${schedule}  aging=${agingSchedule}  pricing=${pricingSchedule}  announce=${announceSchedule}  brief=${briefSchedule}`);
 
 cron.schedule(schedule, async () => {
   console.log("[cron] tick - running pipeline");
@@ -51,6 +54,20 @@ cron.schedule(announceSchedule, async () => {
     await runEolSync();
   } catch (e) {
     console.error("[cron] eol sync error", e);
+  }
+  try {
+    await processCriticalAlerts();
+  } catch (e) {
+    console.error("[cron] critical alerts error", e);
+  }
+});
+
+cron.schedule(briefSchedule, async () => {
+  console.log("[cron] tick - weekly brief");
+  try {
+    await runWeeklyBriefs();
+  } catch (e) {
+    console.error("[cron] weekly brief error", e);
   }
 });
 
