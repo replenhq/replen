@@ -180,6 +180,7 @@ export const projectProfiles = sqliteTable(
     claudeMd: text("claude_md"),
     techSummary: text("tech_summary"),
     agentReport: text("agent_report"),
+    depVersions: text("dep_versions"),
     shapeJson: text("shape_json"),
     searchKeywords: text("search_keywords"),
     profileHash: text("profile_hash").notNull(),
@@ -764,6 +765,26 @@ export const deadlineSurfaces = sqliteTable(
   },
   (t) => ({
     uniqUserDeadlinePhase: uniqueIndex("uniq_deadline_surface").on(t.userId, t.deadlineId, t.phase),
+  }),
+);
+
+export const queuedActions = sqliteTable(
+  "queued_actions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    refId: integer("ref_id"),
+    title: text("title").notNull(),
+    note: text("note"),
+    projectSlug: text("project_slug"),
+    status: text("status").notNull().default("queued"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    resolvedAt: integer("resolved_at", { mode: "timestamp" }),
+    lastRemindedAt: integer("last_reminded_at", { mode: "timestamp" }),
+  },
+  (t) => ({
+    idxUserStatus: index("idx_queued_actions_user").on(t.userId, t.status),
   }),
 );
 

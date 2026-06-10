@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db, schema } from "@/db/client";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
 import { authenticate, corsHeaders } from "../../mcp/_auth";
 import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
@@ -17,6 +17,7 @@ import { computeLeaps, type Leap } from "@/graph/leaps";
 import { pricingPs, pricingUserTokens } from "@/pricing/surface";
 import { announcementPs } from "@/announcements/surface";
 import { deadlinePs } from "@/announcements/deadlines";
+import { alternativesFor, type Alternative } from "@/lib/alternatives";
 import type { Modality, Provenance } from "@/projects/modality";
 
 export async function GET(req: Request) {
@@ -520,6 +521,7 @@ export async function GET(req: Request) {
     dependencyMatch: boolean;
     projectMatch: string | null;
     priorContext?: string | null;
+    alternatives?: Alternative[];
   };
 
   const ownOut: OutEntry[] = dedup.map(({ c, r }) => ({
@@ -832,6 +834,24 @@ export async function GET(req: Request) {
     }
   }
 
+  let altAttached = 0;
+  for (const e of candidatesOut) {
+    if (altAttached >= 2) break;
+    if (!e.dependencyMatch) continue;
+    if (!e.source.startsWith("health-watch:") && !e.source.startsWith("security-watch:")) continue;
+    if (!/^[^/]+\/[^/]+$/.test(e.repo)) continue;
+    try {
+      const alts = await alternativesFor(e.repo, 3);
+      if (alts.length) {
+        e.alternatives = alts;
+        e.whyShortlisted += `; maintained alternatives: ${alts.map((a) => a.fullName).join(", ")}`;
+        altAttached++;
+      }
+    } catch (err) {
+      console.warn(`[inventory] alternatives lookup failed for ${e.repo} (non-fatal):`, err);
+    }
+  }
+
   let displayText: string | null = null;
   if (candidatesOut.length > 0 && scopedProject) {
     const top = candidatesOut[0];
@@ -843,7 +863,10 @@ export async function GET(req: Request) {
         : top.source.startsWith("security-watch:")
         ? `a security advisory affects a dependency you use — ${top.title}`
         : `a dependency you use just shipped — ${top.title}`;
-      displayText = `By the way — ${lead}. ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
+      const altNote = top.alternatives?.length
+        ? ` Maintained alternatives exist (${top.alternatives.slice(0, 2).map((a) => `\`${a.fullName}\``).join(", ")}).`
+        : "";
+      displayText = `By the way — ${lead}.${altNote} ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
     } else if (top.source === "catalogue-adjacent") {
       const topDesc = top.description ? ` — ${top.description.slice(0, 70).replace(/\.$/, "")}` : "";
       displayText = `By the way — \`${top.repo}\` could add ${top.matchedFacet} to this project (adjacent to what you already do)${topDesc}. ${candidatesOut.length} Replen suggestion${candidatesOut.length === 1 ? "" : "s"} for this repo — want me to take a look?`;
@@ -933,6 +956,30 @@ export async function GET(req: Request) {
     }
   }
 
+  let queuedOut: Array<{ id: number; kind: string; title: string; note: string | null; project: string | null; queuedAt: string }> = [];
+  if (scopedProject) {
+    try {
+      const pending = await db.select().from(schema.queuedActions)
+        .where(and(eq(schema.queuedActions.userId, auth.userId), eq(schema.queuedActions.status, "queued")))
+        .orderBy(asc(schema.queuedActions.createdAt));
+      queuedOut = pending.map((q) => ({
+        id: q.id, kind: q.kind, title: q.title, note: q.note,
+        project: q.projectSlug, queuedAt: q.createdAt.toISOString(),
+      }));
+      const dayAgo = Date.now() - 24 * 3600 * 1000;
+      const due = pending.find((q) => !q.lastRemindedAt || q.lastRemindedAt.getTime() < dayAgo);
+      if (due) {
+        const more = pending.length > 1 ? ` (+${pending.length - 1} more queued)` : "";
+        const remindLine = `Also — you queued “${due.title}”${due.kind !== "custom" ? " from your brief" : ""}${more}. Want me to handle it now?`;
+        displayText = displayText ? `${displayText}\n\n${remindLine}` : remindLine;
+        await db.update(schema.queuedActions).set({ lastRemindedAt: new Date() })
+          .where(eq(schema.queuedActions.id, due.id));
+      }
+    } catch (e) {
+      console.warn("[inventory] queued-actions reminder failed (non-fatal):", e);
+    }
+  }
+
   return NextResponse.json(
     {
       filterMode,
@@ -948,6 +995,7 @@ export async function GET(req: Request) {
       displayText: withUpgradeNudge(displayText, upgradeNudge),
       candidates: candidatesOut,
       leap: leapOut,
+      queuedActions: queuedOut,
     },
     { headers: corsHeaders },
   );
