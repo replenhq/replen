@@ -731,6 +731,41 @@ export const announcementSurfaces = sqliteTable(
   }),
 );
 
+export const deadlineEvents = sqliteTable(
+  "deadline_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    dedupeKey: text("dedupe_key").notNull(),
+    kind: text("kind").notNull(),
+    product: text("product").notNull(),
+    cycle: text("cycle"),
+    title: text("title").notNull(),
+    url: text("url"),
+    deadline: integer("deadline", { mode: "timestamp" }).notNull(),
+    detectTokens: text("detect_tokens"),
+    sourcePk: integer("source_pk").references(() => announcementSources.id, { onDelete: "set null" }),
+    detectedAt: integer("detected_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqKey: uniqueIndex("uniq_deadline_key").on(t.dedupeKey),
+    idxDeadline: index("idx_deadline_events_deadline").on(t.deadline),
+  }),
+);
+
+export const deadlineSurfaces = sqliteTable(
+  "deadline_surfaces",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    deadlineId: integer("deadline_id").notNull().references(() => deadlineEvents.id, { onDelete: "cascade" }),
+    phase: text("phase").notNull(),
+    surfacedAt: integer("surfaced_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqUserDeadlinePhase: uniqueIndex("uniq_deadline_surface").on(t.userId, t.deadlineId, t.phase),
+  }),
+);
+
 export const leapSurfaces = sqliteTable(
   "leap_surfaces",
   {

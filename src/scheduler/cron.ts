@@ -3,6 +3,7 @@ import { runPipeline } from "./run-once";
 import { archiveOldHiddenForAllUsers } from "./aging";
 import { runPricingScrape } from "../pricing/scrape";
 import { runAnnouncementScrape } from "../announcements/scrape";
+import { runEolSync } from "../announcements/deadlines";
 
 const schedule = process.env.DIGEST_CRON ?? "0 6 * * *";
 const agingSchedule = process.env.DIGEST_AGING_CRON ?? "30 3 * * *";
@@ -45,6 +46,11 @@ cron.schedule(announceSchedule, async () => {
     await runAnnouncementScrape();
   } catch (e) {
     console.error("[cron] announcement poll error", e);
+  }
+  try {
+    await runEolSync();
+  } catch (e) {
+    console.error("[cron] eol sync error", e);
   }
 });
 
