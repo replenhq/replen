@@ -93,7 +93,7 @@ export async function renderAtlas(userId: number): Promise<AtlasFile[]> {
       (Number(b.data.degree ?? 0) - Number(a.data.degree ?? 0)));
 
   files.push({ path: "MAP.md", content: [
-    `# Your Replen Atlas`, ``,
+    `# Atlas`, ``,
     `A map of your projects, what they do, the ecosystem around them, and every decision you've made. Open this folder in Obsidian for the graph view.`, ``,
     `## Keystone capabilities`, `The capabilities that connect the most of your work.`, ``,
     ...keystones.slice(0, 12).map((c) => `- ${link(capFile(c.label), c.label)} — ${capProjs.get(c.id)?.length ?? 0} projects`), ``,
