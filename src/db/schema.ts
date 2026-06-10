@@ -632,6 +632,105 @@ export const pricingSurfaces = sqliteTable(
   }),
 );
 
+export const announcementSources = sqliteTable(
+  "announcement_sources",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull(),
+    vendor: text("vendor").notNull(),
+    product: text("product").notNull(),
+    category: text("category"),
+    subCategory: text("sub_category"),
+    sourceUrl: text("source_url").notNull(),
+    sourceType: text("source_type").notNull(),
+    eventTypes: text("event_types"),
+    priority: text("priority").notNull().default("P2"),
+    pollFrequency: text("poll_frequency"),
+    parserStrategy: text("parser_strategy"),
+    ecosystems: text("ecosystems"),
+    keywords: text("keywords"),
+    detectTokens: text("detect_tokens"),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    urlConfidence: text("url_confidence"),
+    seedStatus: text("seed_status"),
+    willBreakApp: integer("will_break_app", { mode: "boolean" }).notNull().default(false),
+    securityIssue: integer("security_issue", { mode: "boolean" }).notNull().default(false),
+    billIncrease: integer("bill_increase", { mode: "boolean" }).notNull().default(false),
+    upgradeNeeded: integer("upgrade_needed", { mode: "boolean" }).notNull().default(false),
+    notes: text("notes"),
+    lastCheckedAt: integer("last_checked_at", { mode: "timestamp" }),
+    lastCheckStatus: text("last_check_status"),
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqSourceId: uniqueIndex("uniq_announcement_source_id").on(t.sourceId),
+    idxTypeActive: index("idx_announcement_sources_type").on(t.sourceType, t.active),
+  }),
+);
+
+export const announcementPageCache = sqliteTable("announcement_page_cache", {
+  sourcePk: integer("source_pk").primaryKey().references(() => announcementSources.id, { onDelete: "cascade" }),
+  text: text("text").notNull(),
+  hash: text("hash").notNull(),
+  fetchedAt: integer("fetched_at", { mode: "timestamp" }).notNull(),
+});
+
+export const rawAnnouncements = sqliteTable(
+  "raw_announcements",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourcePk: integer("source_pk").notNull().references(() => announcementSources.id, { onDelete: "cascade" }),
+    canonicalUrl: text("canonical_url").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary"),
+    publishedAt: integer("published_at", { mode: "timestamp" }),
+    fetchedAt: integer("fetched_at", { mode: "timestamp" }).notNull(),
+    rawHash: text("raw_hash").notNull(),
+  },
+  (t) => ({
+    uniqRaw: uniqueIndex("uniq_raw_announcement").on(t.sourcePk, t.rawHash),
+    idxFetched: index("idx_raw_announcements_fetched").on(t.fetchedAt),
+  }),
+);
+
+export const classifiedEvents = sqliteTable(
+  "classified_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    rawId: integer("raw_id").references(() => rawAnnouncements.id, { onDelete: "cascade" }),
+    sourcePk: integer("source_pk").notNull().references(() => announcementSources.id, { onDelete: "cascade" }),
+    eventType: text("event_type").notNull(),
+    severity: text("severity").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary"),
+    url: text("url"),
+    willBreakApp: integer("will_break_app", { mode: "boolean" }).notNull().default(false),
+    securityIssue: integer("security_issue", { mode: "boolean" }).notNull().default(false),
+    billIncrease: integer("bill_increase", { mode: "boolean" }).notNull().default(false),
+    upgradeNeeded: integer("upgrade_needed", { mode: "boolean" }).notNull().default(false),
+    detectedAt: integer("detected_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxDetected: index("idx_classified_events_detected").on(t.detectedAt),
+    idxType: index("idx_classified_events_type").on(t.eventType, t.severity),
+  }),
+);
+
+export const announcementSurfaces = sqliteTable(
+  "announcement_surfaces",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    eventId: integer("event_id").notNull().references(() => classifiedEvents.id, { onDelete: "cascade" }),
+    surfacedAt: integer("surfaced_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqUserEvent: uniqueIndex("uniq_announcement_surface").on(t.userId, t.eventId),
+  }),
+);
+
 export const leapSurfaces = sqliteTable(
   "leap_surfaces",
   {

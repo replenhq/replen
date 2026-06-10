@@ -2,12 +2,14 @@ import cron from "node-cron";
 import { runPipeline } from "./run-once";
 import { archiveOldHiddenForAllUsers } from "./aging";
 import { runPricingScrape } from "../pricing/scrape";
+import { runAnnouncementScrape } from "../announcements/scrape";
 
 const schedule = process.env.DIGEST_CRON ?? "0 6 * * *";
 const agingSchedule = process.env.DIGEST_AGING_CRON ?? "30 3 * * *";
 const pricingSchedule = process.env.REPLEN_PRICING_CRON ?? "15 4 * * *";
+const announceSchedule = process.env.REPLEN_ANNOUNCE_CRON ?? "0 5 * * *";
 
-console.log(`[cron] scheduled: pipeline=${schedule}  aging=${agingSchedule}  pricing=${pricingSchedule}`);
+console.log(`[cron] scheduled: pipeline=${schedule}  aging=${agingSchedule}  pricing=${pricingSchedule}  announce=${announceSchedule}`);
 
 cron.schedule(schedule, async () => {
   console.log("[cron] tick - running pipeline");
@@ -34,6 +36,15 @@ cron.schedule(pricingSchedule, async () => {
     await runPricingScrape();
   } catch (e) {
     console.error("[cron] pricing scrape error", e);
+  }
+});
+
+cron.schedule(announceSchedule, async () => {
+  console.log("[cron] tick - announcement poll");
+  try {
+    await runAnnouncementScrape();
+  } catch (e) {
+    console.error("[cron] announcement poll error", e);
   }
 });
 

@@ -1,20 +1,11 @@
 import { and, eq, gte } from "drizzle-orm";
 import { db, schema } from "../db/client";
+import { userToolTokens } from "../lib/detect-tokens";
 
 const SURFACE_WINDOW_DAYS = Math.max(1, parseInt(process.env.REPLEN_PRICING_SURFACE_DAYS ?? "14", 10) || 14);
 
-export function pricingUserTokens(productDeps: Set<string>, tags: Set<string>): Set<string> {
-  const tokens = new Set<string>();
-  for (const t of tags) tokens.add(t.toLowerCase());
-  for (const d of productDeps) {
-    const dl = d.toLowerCase();
-    tokens.add(dl);
-    const scoped = dl.match(/^@([^/]+)\//);
-    if (scoped) tokens.add(scoped[1]);
-    for (const part of dl.split(/[^a-z0-9]+/)) if (part.length >= 3) tokens.add(part);
-  }
-  return tokens;
-}
+export const pricingUserTokens = (productDeps: Set<string>, tags: Set<string>): Set<string> =>
+  userToolTokens(productDeps, tags);
 
 export type PricingPs = { changeId: number; line: string };
 
