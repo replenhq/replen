@@ -18,6 +18,9 @@ export function isNoiseFacetLabel(label: string): boolean {
   if (/^\d{1,3}\s*[-.)]/.test(l)) return true;
   if ((l.match(/[a-z]/gi) ?? []).length < 3) return true;
   if (NARRATION_NOISE.test(l)) return true;
+  if (/\(\d+[^)]*\)\s*$/.test(l)) return true;
+  if (/\b(pages?|posts?|articles?)\s+(to|at|already)\b/i.test(l)) return true;
+  if (/\b(to delete|to create|to remove|already present|wrong url|needs? (relocation|review|update))\b/i.test(l)) return true;
   return false;
 }
 

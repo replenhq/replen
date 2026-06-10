@@ -185,7 +185,7 @@ export function projectEmbeddingText(input: {
   return parts.join(". ");
 }
 
-export type FacetEmbedding = { label: string; vec: number[]; repo?: string; modality?: import("../projects/modality").Modality[]; provenance?: import("../projects/modality").Provenance };
+export type FacetEmbedding = { label: string; vec: number[]; repo?: string; modality?: import("../projects/modality").Modality[]; provenance?: import("../projects/modality").Provenance; paths?: string[] };
 export type StoredFacetEmbeddings = { hash: string; facets: FacetEmbedding[] };
 
 const GENERIC_FACETS = new Set([

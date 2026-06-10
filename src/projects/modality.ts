@@ -27,6 +27,7 @@ export type CapabilitySpec = {
   descriptor: string;
   modality: Modality[];
   provenance?: Provenance;
+  paths?: string[];
 };
 
 export function coerceModalities(raw: unknown): Modality[] {
