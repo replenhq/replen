@@ -473,7 +473,9 @@ export async function upsertProjects(projects: LocalProject[], userId: number) {
           .where(eq(schema.projectProfiles.id, existing.id));
       }
     } else {
-      const defaultSensitivity = p.slug.startsWith("acme-") ? "high" : "low";
+      const sensitivePrefixes = (process.env.REPLEN_SENSITIVE_SLUG_PREFIXES ?? "")
+        .split(",").map((s) => s.trim()).filter(Boolean);
+      const defaultSensitivity = sensitivePrefixes.some((pre) => p.slug.startsWith(pre)) ? "high" : "low";
       await db.insert(schema.projectProfiles).values({
         userId,
         slug: p.slug,
