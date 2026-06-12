@@ -30,6 +30,7 @@ export type CatalogueMatch = {
   ageDays: number | null;
   rising: boolean;
   tasteAdj?: number;
+  vec?: number[];
 };
 
 const PLATFORM_LOCKED = new Set(["java", "kotlin", "swift", "objective-c", "objective-c++", "dart", "c#", "scala", "groovy"]);
@@ -177,7 +178,7 @@ export async function catalogueMatches(opts: {
       url: r.url, stars: r.stars, language: r.primaryLanguage, license: r.license,
       topics, repoShape: r.repoShape, cosine, matchedFacet, matchedProvenance, matchedRepo,
       ageDays, rising: recencyEligible && ageDays != null && ageDays <= RISING_MONTHS * 30,
-      tasteAdj,
+      tasteAdj, vec: emb,
     });
   }
 
