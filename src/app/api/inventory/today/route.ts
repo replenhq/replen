@@ -7,7 +7,7 @@ import type { RepoShape } from "@/fetchers/repo-shape";
 import { cosineSimilarity, parseStoredEmbedding, parseStoredFacetEmbeddings, type FacetEmbedding } from "@/lib/embeddings";
 import { catalogueMatches, adjacentMatches } from "@/catalogue/reader";
 import { deriveProductKey } from "@/projects/product-key";
-import { isGenericInfraFacetLabel, isNoiseFacetLabel } from "@/projects/doc-sections";
+import { isGenericProbeFacetLabel, isNoiseFacetLabel } from "@/projects/doc-sections";
 import { globalDemoteThresholds, isGloballyDemoted } from "@/lib/repo-quality";
 import { findSimilarProjectPromotions } from "@/lib/cross-user-promote";
 import { parseDepVersionNames, parseTechSummaryDeps, vendorForDep } from "@/fetchers/stack-watch/registry";
@@ -331,9 +331,15 @@ export async function GET(req: Request) {
       goalLabels.add(normFacetLabel(g.label));
     }
   }
-  const probeFacets = projectFacets.filter(
-    (f) => !isGenericInfraFacetLabel(f.label) || goalLabels.has(normFacetLabel(f.label)),
-  );
+  const coveredSkipFacets = new Set<string>();
+  for (const slug of productSlugs) for (const f of prior.coveredSkips.get(slug) ?? []) coveredSkipFacets.add(f);
+  const probeFacets = projectFacets.filter((f) => {
+    const nf = normFacetLabel(f.label);
+    if (goalLabels.has(nf)) return true;
+    if (isGenericProbeFacetLabel(f.label)) return false;
+    if (coveredSkipFacets.has(nf)) return false;
+    return true;
+  });
   const facetModsByLabel = new Map<string, Modality[]>();
   for (const f of projectFacets) {
     if (!f.modality?.length) continue;

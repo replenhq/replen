@@ -111,12 +111,13 @@ export type FacetCoverage = { repo: string; project: string | null; verdict: str
 export type TriageContext = {
   coverage: Map<string, FacetCoverage>;
   repoHistory: Map<string, PriorDecision[]>;
+  coveredSkips: Map<string, Set<string>>;
 };
 
 export async function loadTriageContext(userId: number): Promise<TriageContext> {
   const events: TriageEventLite[] = await db.select(eventCols).from(schema.triageEvents)
     .where(eq(schema.triageEvents.userId, userId));
-  if (!events.length) return { coverage: new Map(), repoHistory: new Map() };
+  if (!events.length) return { coverage: new Map(), repoHistory: new Map(), coveredSkips: new Map() };
 
   const projects = await db
     .select({ id: schema.projectProfiles.id, slug: schema.projectProfiles.slug })
@@ -129,6 +130,7 @@ export async function loadTriageContext(userId: number): Promise<TriageContext> 
 
   const coverage = new Map<string, FacetCoverage>();
   const repoHistory = new Map<string, PriorDecision[]>();
+  const coveredSkips = new Map<string, Set<string>>();
   for (const e of latest.values()) {
     const fullName = names.get(e.repoId);
     if (!fullName) continue;
@@ -145,12 +147,16 @@ export async function loadTriageContext(userId: number): Promise<TriageContext> 
         coverage.set(key, { repo: fullName, project, verdict: e.verdict, at: e.createdAt });
       }
     }
+    if (e.verdict === "skip" && e.reasonCode === "covered" && e.matchedFacet && project) {
+      const set = coveredSkips.get(project) ?? coveredSkips.set(project, new Set()).get(project)!;
+      set.add(normFacetLabel(e.matchedFacet));
+    }
   }
   for (const hist of repoHistory.values()) {
     hist.sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0));
     hist.splice(3);
   }
-  return { coverage, repoHistory };
+  return { coverage, repoHistory, coveredSkips };
 }
 
 export type DeferRecheck = {

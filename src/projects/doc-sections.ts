@@ -11,6 +11,7 @@ const NEGATIVE = /(not in scope|out of scope|non.?goals?|what'?s not|anti.?patte
 const META_TOOLING = /(claude code|claude\b|\bmcp\b|model context protocol|cursor|copilot|\bagents?\b|subagents?|\bhooks?\b|slash commands?|\breplen\b|ai assistant|coding assistant|gemini|codex|\bllm instructions?\b)/i;
 
 const NARRATION_NOISE = /(teleprompter|narration|voice-?over|screencast|b-?roll|storyboard|walkthrough script|demo script)/i;
+const STRUCTURAL_HEADING = /^((project |system |architecture |code |repo |high.?level )?overview|why|why this( matters| project| works)?|what|what['’]s this|what is this|what this( project)?( is| does| means)?|what it( is| does)|what we (do|built)|how( it| this)? works|data flow|control flow|data model|sibling (tooling|projects?|repos?)|related (tooling|projects?|work)|motivation|background|context|rationale|goals?|objectives?|purpose|next steps?|what['’]s next|the (problem|solution)|problem statement|tl;?dr)$/i;
 export function isNoiseFacetLabel(label: string): boolean {
   const l = label.trim();
   if (!l) return true;
@@ -18,6 +19,10 @@ export function isNoiseFacetLabel(label: string): boolean {
   if (/^\d{1,3}\s*[-.)]/.test(l)) return true;
   if ((l.match(/[a-z]/gi) ?? []).length < 3) return true;
   if (NARRATION_NOISE.test(l)) return true;
+  if (STRUCTURAL_HEADING.test(l)) return true;
+  if (/^q[1-4]\b/i.test(l)) return true;
+  if (/\b[A-Za-z]{2,5}\d+\.[a-z]/.test(l)) return true;
+  if ((l.match(/\b[A-Z][a-z]+[A-Z][a-z]+\b/g) ?? []).length >= 2) return true;
   if (/\(\d+[^)]*\)\s*$/.test(l)) return true;
   if (/\b(pages?|posts?|articles?)\s+(to|at|already)\b/i.test(l)) return true;
   if (/\b(to delete|to create|to remove|already present|wrong url|needs? (relocation|review|update))\b/i.test(l)) return true;
@@ -37,6 +42,22 @@ const GENERIC_INFRA_RE = new RegExp(
 export function isGenericInfraFacetLabel(label: string): boolean {
   const l = label.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
   return GENERIC_INFRA_RE.test(l);
+}
+
+const GENERIC_CAP_CORE =
+  "(core|core components?|components?|modules?|utilit(y|ies)|helpers?|" +
+  "optim(i[sz]ation|i[sz]er)|performance|scalability|reliability|" +
+  "database|databases|data ?store|persistence|postgres(ql)?|mysql|sqlite|mongodb|" +
+  "caching|cache|logging|monitoring|observability|telemetry|metrics|" +
+  "api|apis|rest api|backend|frontend|full ?stack|web app|application|library|framework|" +
+  "scanner|scanning|scanner testing|testing|automation|tooling|integration|general)";
+const GENERIC_CAP_RE = new RegExp(
+  `^${GENERIC_CAP_CORE}( (support|integration|layer|module|system|engine|service|pipeline|management))?$`,
+  "i",
+);
+export function isGenericProbeFacetLabel(label: string): boolean {
+  const l = label.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  return GENERIC_INFRA_RE.test(l) || GENERIC_CAP_RE.test(l);
 }
 
 type RawSection = { heading: string; body: string };
