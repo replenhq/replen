@@ -1136,10 +1136,23 @@ export async function GET(req: Request) {
     }
   }
 
+  let projectThesis: { purpose: string | null; goals: string[] } | null = null;
+  if (scopedProject?.summaryJson) {
+    try {
+      const s = JSON.parse(scopedProject.summaryJson) as { purpose?: string; outcomeGoals?: Array<{ statement?: string }> };
+      const purpose = typeof s.purpose === "string" && s.purpose.trim() ? s.purpose.trim() : null;
+      const goals = Array.isArray(s.outcomeGoals)
+        ? s.outcomeGoals.map((g) => g?.statement).filter((g): g is string => typeof g === "string" && !!g.trim())
+        : [];
+      if (purpose || goals.length) projectThesis = { purpose, goals };
+    } catch { }
+  }
+
   return NextResponse.json(
     {
       filterMode,
       scopedTo: scopedProject ? `${scopedProject.slug} (${scopedProject.githubFullName})` : null,
+      projectThesis,
       productRepos: productRepoCount,
       days,
       windowReason,

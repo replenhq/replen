@@ -9,7 +9,7 @@ import { serialiseFacetEmbeddings } from "@/lib/embeddings";
 import { PROMPT_VERSION, reconcileCapabilities, type ProjectSummary } from "@/projects/summarize";
 import { coerceModalities, inferCapabilityModality, type CapabilitySpec } from "@/projects/modality";
 
-type Body = { repo?: string; repoId?: number; capabilities?: unknown; report?: unknown };
+type Body = { repo?: string; repoId?: number; capabilities?: unknown; report?: unknown; purpose?: unknown; goals?: unknown };
 
 const MAX_REPORT_CHARS = 24_000;
 
@@ -98,6 +98,15 @@ export async function POST(req: Request) {
   }
   summary.capabilityTags = merged;
   summary.capabilities = mergedSpecs;
+  if (typeof body.purpose === "string" && body.purpose.trim()) {
+    summary.purpose = body.purpose.trim().slice(0, 600);
+  }
+  if (Array.isArray(body.goals)) {
+    summary.outcomeGoals = body.goals
+      .filter((g): g is string => typeof g === "string" && !!g.trim())
+      .slice(0, 8)
+      .map((g) => ({ statement: g.trim().slice(0, 200), source: "user" as const, confidence: "high" as const }));
+  }
 
   const agentReport = typeof body.report === "string" && body.report.trim()
     ? body.report.trim().slice(0, MAX_REPORT_CHARS)
