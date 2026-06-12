@@ -13,6 +13,7 @@ import { findSimilarProjectPromotions } from "@/lib/cross-user-promote";
 import { parseDepVersionNames, parseTechSummaryDeps, vendorForDep } from "@/fetchers/stack-watch/registry";
 import { clientUpgradeNudge, withUpgradeNudge } from "@/lib/client-version";
 import { loadModalitySuppressions, loadTriageContext, loadDeferRechecks, normFacetLabel } from "@/lib/triage-memory";
+import { suggestUpgrades, suggestPracticeTransfer } from "@/lib/keystone";
 import { computeLeaps, type Leap } from "@/graph/leaps";
 import { pricingPs, pricingUserTokens } from "@/pricing/surface";
 import { announcementPs } from "@/announcements/surface";
@@ -223,10 +224,10 @@ export async function GET(req: Request) {
   const prior = await loadTriageContext(auth.userId);
   const hints: RankHints = scopedProject
     ? await loadRankHints(auth.userId, scopedProject.slug)
-    : { keystoneLabels: new Set<string>(), unfilledLabels: new Set<string>(), relatedSlugs: [] };
+    : { waypointLabels: new Set<string>(), unfilledLabels: new Set<string>(), relatedSlugs: [] };
   const taste = scopedProject ? await loadTasteVector(auth.userId, scopedProjectId, hints.relatedSlugs) : null;
   const outcomePriors = await loadOutcomePriors(auth.userId);
-  const KEYSTONE_BOOST = Math.max(0, parseFloat(process.env.REPLEN_KEYSTONE_BOOST ?? "0.02"));
+  const WAYPOINT_BOOST = Math.max(0, parseFloat(process.env.REPLEN_WAYPOINT_BOOST ?? "0.02"));
   const BLINDSPOT_BOOST = Math.max(0, parseFloat(process.env.REPLEN_BLINDSPOT_BOOST ?? "0.02"));
   const GOAL_BOOST = Math.max(0, parseFloat(process.env.REPLEN_GOAL_BOOST ?? "0.04"));
   const migrateOffTools = new Set(
@@ -529,7 +530,7 @@ export async function GET(req: Request) {
     if (matchedFacet) {
       rank += priorBoost(outcomePriors.facet, matchedFacet);
       const nf = normFacetLabel(matchedFacet);
-      if (hints.keystoneLabels.has(nf)) rank += KEYSTONE_BOOST;
+      if (hints.waypointLabels.has(nf)) rank += WAYPOINT_BOOST;
       if (hints.unfilledLabels.has(nf)) rank += BLINDSPOT_BOOST;
       if (goalLabels.has(nf)) { rank += GOAL_BOOST; reasons.push(`advances your goal: ${matchedFacet}`); }
       const base = facetBaseline.get(matchedFacet);
@@ -802,7 +803,7 @@ export async function GET(req: Request) {
       if (m.matchedFacet) {
         cRank += priorBoost(outcomePriors.facet, m.matchedFacet);
         const nf = normFacetLabel(m.matchedFacet);
-        if (hints.keystoneLabels.has(nf)) cRank += KEYSTONE_BOOST;
+        if (hints.waypointLabels.has(nf)) cRank += WAYPOINT_BOOST;
         if (hints.unfilledLabels.has(nf)) cRank += BLINDSPOT_BOOST;
         if (goalLabels.has(nf)) { cRank += GOAL_BOOST; pushed.whyShortlisted += `; advances your goal: ${m.matchedFacet}`; }
       }
@@ -1041,17 +1042,25 @@ export async function GET(req: Request) {
     if (withinBudget) {
       const seenKeys = new Set(past.map((p) => p.leapKey));
       try {
-        const leaps = await computeLeaps(auth.userId, { scopeProject: scopedProject.slug, limit: 6 });
-        const pick = leaps.find((l) => !seenKeys.has(leapKey(l)));
-        if (pick) {
-          leapOut = pick;
-          displayText = `Nothing new for this repo today — but a connection from your portfolio: ${pick.via}. Want me to take a look?`;
-          await db.insert(schema.leapSurfaces).values({
-            userId: auth.userId,
-            projectId: scopedProjectId,
-            leapKey: leapKey(pick),
-            surfacedAt: new Date(),
-          });
+        const transfers = await suggestPracticeTransfer(auth.userId, scopedProject.slug);
+        const ptKey = (t: { practice: string; fromProject: string }) => `practice:${normFacetLabel(t.practice)}:${t.fromProject}`;
+        const pt = transfers.find((t) => !seenKeys.has(ptKey(t)));
+        if (pt) {
+          displayText = `Nothing new for this repo today — but a portfolio pattern: \`${pt.fromProject}\` uses **${pt.practice}** (${pt.description.slice(0, 110).replace(/\.$/, "")}). This project is close enough that it might fit here too — want me to look at whether it'd help?`;
+          await db.insert(schema.leapSurfaces).values({ userId: auth.userId, projectId: scopedProjectId, leapKey: ptKey(pt), surfacedAt: new Date() });
+        } else {
+          const leaps = await computeLeaps(auth.userId, { scopeProject: scopedProject.slug, limit: 6 });
+          const pick = leaps.find((l) => !seenKeys.has(leapKey(l)));
+          if (pick) {
+            leapOut = pick;
+            displayText = `Nothing new for this repo today — but a connection from your portfolio: ${pick.via}. Want me to take a look?`;
+            await db.insert(schema.leapSurfaces).values({
+              userId: auth.userId,
+              projectId: scopedProjectId,
+              leapKey: leapKey(pick),
+              surfacedAt: new Date(),
+            });
+          }
         }
       } catch (e) {
         console.warn("[inventory] quiet-day leap failed (non-fatal):", e);
@@ -1059,6 +1068,7 @@ export async function GET(req: Request) {
     }
   }
 
+  let keystoneUpgrades: Awaited<ReturnType<typeof suggestUpgrades>> = [];
   if (scopedProject) {
     try {
       const userTokens = pricingUserTokens(productDeps, userTagSet);
@@ -1067,6 +1077,18 @@ export async function GET(req: Request) {
         announcementPs(auth.userId, userTokens),
         deadlinePs(auth.userId, userTokens),
       ]);
+      let capTags: string[] = [];
+      if (scopedProject?.summaryJson) {
+        try { const s = JSON.parse(scopedProject.summaryJson) as { capabilityTags?: string[] }; capTags = Array.isArray(s.capabilityTags) ? s.capabilityTags.filter((t): t is string => typeof t === "string") : []; } catch { }
+      }
+      const upgradeProbe = scopedProject ? [...productDeps, ...projectFacets.map((f) => f.label), ...capTags] : [];
+      keystoneUpgrades = upgradeProbe.length > 0 ? await suggestUpgrades(upgradeProbe).catch(() => []) : [];
+      let keystoneUp: typeof keystoneUpgrades[number] | null = null;
+      if (keystoneUpgrades.length > 0 && scopedProjectId) {
+        const seen = new Set((await db.select({ k: schema.keystoneSurfaces.upgradeKey }).from(schema.keystoneSurfaces)
+          .where(and(eq(schema.keystoneSurfaces.userId, auth.userId), eq(schema.keystoneSurfaces.projectId, scopedProjectId)))).map((r) => r.k));
+        keystoneUp = keystoneUpgrades.find((u) => !seen.has(`${u.current}->${u.better}`)) ?? null;
+      }
       const nowTs = new Date();
       const recordAnnouncement = (eventId: number) => db.insert(schema.announcementSurfaces)
         .values({ userId: auth.userId, eventId, surfacedAt: nowTs }).onConflictDoNothing();
@@ -1105,6 +1127,16 @@ export async function GET(req: Request) {
       } else if (announcement) {
         appendPs(`${announcement.line}${await atlasLink(announcement.token)}`);
         await recordAnnouncement(announcement.eventId);
+      } else if (keystoneUp && scopedProjectId) {
+        const u = keystoneUp;
+        const why = u.source ? ` (${u.source})` : "";
+        const line = u.betterKind === "algorithm"
+          ? `\`${scopedProject!.slug}\` uses \`${u.current}\` — \`${u.better}\` is typically the stronger approach for ${u.task}${why}.`
+          : `\`${scopedProject!.slug}\` uses \`${u.current}\` — \`${u.better}\` is the better ${u.betterKind === "hosted_model" ? "model" : "swap"} for ${u.task}${why}.`;
+        appendPs(line);
+        await db.insert(schema.keystoneSurfaces)
+          .values({ userId: auth.userId, projectId: scopedProjectId, upgradeKey: `${u.current}->${u.better}`, surfacedAt: nowTs })
+          .onConflictDoNothing();
       }
     } catch (e) {
       console.warn("[inventory] awareness line failed (non-fatal):", e);
@@ -1153,6 +1185,7 @@ export async function GET(req: Request) {
       filterMode,
       scopedTo: scopedProject ? `${scopedProject.slug} (${scopedProject.githubFullName})` : null,
       projectThesis,
+      keystoneUpgrades,
       productRepos: productRepoCount,
       days,
       windowReason,

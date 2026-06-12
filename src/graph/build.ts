@@ -237,11 +237,11 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
       const labels = ranked.slice(0, 2).map((k) => nodes.get(nk("capability", k))?.label ?? k);
       commName.set(c, labels.join(" / "));
     }
-    const keystones = new Set(capKeys.slice().sort((x, y) => (capDegree.get(y) ?? 0) - (capDegree.get(x) ?? 0)).slice(0, Math.max(3, Math.ceil(capKeys.length * 0.08))));
+    const waypoints = new Set(capKeys.slice().sort((x, y) => (capDegree.get(y) ?? 0) - (capDegree.get(x) ?? 0)).slice(0, Math.max(3, Math.ceil(capKeys.length * 0.08))));
     capKeys.forEach((k, i) => {
       const n = nodes.get(nk("capability", k)); if (!n) return;
       const c = comm.get(i)!;
-      n.data.theme = c; n.data.themeName = commName.get(c) ?? ""; n.data.degree = capDegree.get(k) ?? 0; n.data.keystone = keystones.has(k);
+      n.data.theme = c; n.data.themeName = commName.get(c) ?? ""; n.data.degree = capDegree.get(k) ?? 0; n.data.waypoint = waypoints.has(k);
     });
   }
 

@@ -885,3 +885,68 @@ export const leapSurfaces = sqliteTable(
     idxUserProject: index("idx_leap_surfaces_user_project").on(t.userId, t.projectId, t.surfacedAt),
   }),
 );
+
+export const keystoneCapabilities = sqliteTable(
+  "keystone_capabilities",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    label: text("label").notNull(),
+    normLabel: text("norm_label").notNull(),
+    domain: text("domain"),
+    parentId: integer("parent_id"),
+    modality: text("modality"),
+    embedding: text("embedding"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }),
+  },
+  (t) => ({ uniqNorm: uniqueIndex("uniq_keystone_capability").on(t.normLabel) }),
+);
+
+export const keystoneSolutions = sqliteTable(
+  "keystone_solutions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    kind: text("kind").notNull(),
+    name: text("name").notNull(),
+    normName: text("norm_name").notNull(),
+    source: text("source"),
+    description: text("description"),
+    attributes: text("attributes"),
+    embedding: text("embedding"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }),
+  },
+  (t) => ({ uniqKindName: uniqueIndex("uniq_keystone_solution").on(t.kind, t.normName) }),
+);
+
+export const keystoneEdges = sqliteTable(
+  "keystone_edges",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    fromKind: text("from_kind").notNull(),
+    fromId: integer("from_id").notNull(),
+    toKind: text("to_kind").notNull(),
+    toId: integer("to_id").notNull(),
+    kind: text("kind").notNull(),
+    weight: real("weight"),
+    attributes: text("attributes"),
+    source: text("source"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxFrom: index("idx_keystone_edges_from").on(t.fromKind, t.fromId, t.kind),
+    idxTo: index("idx_keystone_edges_to").on(t.toKind, t.toId, t.kind),
+  }),
+);
+
+export const keystoneSurfaces = sqliteTable(
+  "keystone_surfaces",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    projectId: integer("project_id").notNull().references(() => projectProfiles.id, { onDelete: "cascade" }),
+    upgradeKey: text("upgrade_key").notNull(),
+    surfacedAt: integer("surfaced_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({ uniqUserProjectUpgrade: uniqueIndex("uniq_keystone_surface").on(t.userId, t.projectId, t.upgradeKey) }),
+);

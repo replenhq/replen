@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { readRunOrEnv } from "../analyzer/run-context";
 import { shouldSkip } from "./big-co";
 import type { ProjectSearchVectors } from "../projects/search-vectors";
-import { uncoveredKeystones } from "../graph/coverage";
+import { uncoveredWaypoints } from "../graph/coverage";
 
 const PER_TERM_RESULTS = parseInt(process.env.GH_TARGETED_PER_TERM ?? "5", 10);
 const FRESHNESS_DAYS = parseInt(process.env.GH_TARGETED_FRESHNESS_DAYS ?? "365", 10);
@@ -191,9 +191,9 @@ export const ghTargetedSearchFetcher: Fetcher = {
     }
 
     if (budgetRemaining > 0 && BLINDSPOT_MAX > 0) {
-      let spots: Awaited<ReturnType<typeof uncoveredKeystones>> = [];
+      let spots: Awaited<ReturnType<typeof uncoveredWaypoints>> = [];
       try {
-        spots = await uncoveredKeystones(userId, BLINDSPOT_MAX);
+        spots = await uncoveredWaypoints(userId, BLINDSPOT_MAX);
       } catch (e) {
         console.warn(`[gh-targeted] user=${userId} blind-spot lookup failed:`, e);
       }
@@ -237,7 +237,7 @@ export const ghTargetedSearchFetcher: Fetcher = {
               stars,
               primaryLanguage: typeof item.language === "string" ? item.language : null,
               projectSlug: spot.projectSlugs[0],
-              outcome: `coverage blind spot: nothing has ever been evaluated against "${spot.label}" (a keystone capability)`,
+              outcome: `coverage blind spot: nothing has ever been evaluated against "${spot.label}" (a waypoint capability)`,
               outcomeSource: "graph-coverage",
               outcomeConfidence: "medium",
               matchedTerm: spot.label,
