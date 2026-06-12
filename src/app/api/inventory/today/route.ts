@@ -369,6 +369,22 @@ export async function GET(req: Request) {
   const INFERRED_PREMIUM = Math.max(0, parseFloat(process.env.REPLEN_INFERRED_FACET_PREMIUM ?? "0.07"));
   const needsProvenancePremium = (p: Provenance | null | undefined) => p === "inferred" || p === "ambiguous";
 
+  const FACET_CAL_PCTL = Math.min(0.99, Math.max(0.5, parseFloat(process.env.REPLEN_FACET_CAL_PCTL ?? "0.85")));
+  const FACET_CAL_MARGIN = Math.max(0, parseFloat(process.env.REPLEN_FACET_CAL_MARGIN ?? "0.04"));
+  const FACET_IDF_WEIGHT = Math.max(0, parseFloat(process.env.REPLEN_FACET_IDF_WEIGHT ?? "0.06"));
+  const FACET_CAL_MIN_POOL = Math.max(20, parseInt(process.env.REPLEN_FACET_CAL_MIN_POOL ?? "40", 10) || 40);
+  const facetBaseline = new Map<string, number>();
+  if (applyFloor && probeFacets.length > 0) {
+    const poolVecs: number[][] = [];
+    for (const c of eligible) { const v = parseStoredEmbedding(c.embedding ?? null); if (v) poolVecs.push(v); }
+    if (poolVecs.length >= FACET_CAL_MIN_POOL) {
+      for (const f of probeFacets) {
+        const sims = poolVecs.map((v) => cosineSimilarity(f.vec, v)).filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
+        if (sims.length) facetBaseline.set(f.label, sims[Math.min(sims.length - 1, Math.floor(sims.length * FACET_CAL_PCTL))]);
+      }
+    }
+  }
+
   const scopedProjectDeps = parseTechSummaryDeps(scopedProject?.techSummary ?? null);
 
   type ScoredRow = CandidateRow & {
@@ -484,7 +500,11 @@ export async function GET(req: Request) {
     }
 
     if (applyFloor && !depMatch) {
-      const bar = projectFloor + (matchedFacet !== null && needsProvenancePremium(matchedProvenance) ? INFERRED_PREMIUM : 0);
+      let bar = projectFloor + (matchedFacet !== null && needsProvenancePremium(matchedProvenance) ? INFERRED_PREMIUM : 0);
+      if (matchedFacet !== null) {
+        const base = facetBaseline.get(matchedFacet);
+        if (base !== undefined) bar = Math.max(bar, base + FACET_CAL_MARGIN);
+      }
       const clears = cosine !== null ? cosine >= bar : relevance > 0;
       if (!clears) continue;
     }
@@ -510,6 +530,8 @@ export async function GET(req: Request) {
       if (hints.keystoneLabels.has(nf)) rank += KEYSTONE_BOOST;
       if (hints.unfilledLabels.has(nf)) rank += BLINDSPOT_BOOST;
       if (goalLabels.has(nf)) { rank += GOAL_BOOST; reasons.push(`advances your goal: ${matchedFacet}`); }
+      const base = facetBaseline.get(matchedFacet);
+      if (base !== undefined) rank -= FACET_IDF_WEIGHT * base;
     }
 
     filtered.push({
@@ -723,6 +745,7 @@ export async function GET(req: Request) {
       coveredFacets,
       limit,
       tasteVec: taste,
+      facetBaseline,
     });
     const resolved = await Promise.all(matches.map(async (m) => {
       const r = await db.select({ id: schema.repos.id }).from(schema.repos)

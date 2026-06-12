@@ -89,9 +89,17 @@ export async function catalogueMatches(opts: {
   coveredFacets: Set<string>;
   limit: number;
   tasteVec?: number[] | null;
+  facetBaseline?: Map<string, number>;
 }): Promise<CatalogueMatch[]> {
-  const { projectEmbedding, projectFacets, minCosine, competitorCentroid, facetLead, excludeFullNames, projectLanguages, knownDeps, coveredFacets, limit, tasteVec } = opts;
+  const { projectEmbedding, projectFacets, minCosine, competitorCentroid, facetLead, excludeFullNames, projectLanguages, knownDeps, coveredFacets, limit, tasteVec, facetBaseline } = opts;
   const TASTE_W = Math.max(0, parseFloat(process.env.REPLEN_TASTE_BOOST ?? "0.05"));
+  const FACET_CAL_MARGIN = Math.max(0, parseFloat(process.env.REPLEN_FACET_CAL_MARGIN ?? "0.04"));
+  const FACET_IDF_WEIGHT = Math.max(0, parseFloat(process.env.REPLEN_FACET_IDF_WEIGHT ?? "0.06"));
+  const idfPen = (label: string | null): number => {
+    if (!label || !facetBaseline) return 0;
+    const b = facetBaseline.get(label);
+    return b === undefined ? 0 : FACET_IDF_WEIGHT * b;
+  };
   if (!projectEmbedding && projectFacets.length === 0) return [];
 
   const rows = await db
@@ -142,7 +150,11 @@ export async function catalogueMatches(opts: {
     const coveredPen = matchedFacet && isCommodityText(matchedFacet) && coveredFacets.has(normLabel(matchedFacet)) ? COVERED_PENALTY : 0;
     const infraPen = isInfraFacet(matchedFacet) ? INFRA_PENALTY : 0;
     const matchedProvenance = facetLed ? (bestFacetProvenance ?? null) : null;
-    const effective = cosine - langPen - commodityPen - coveredPen - infraPen + provenanceAdj(matchedProvenance ?? undefined);
+    if (matchedFacet !== null && facetBaseline) {
+      const base = facetBaseline.get(matchedFacet);
+      if (base !== undefined && cosine < base + FACET_CAL_MARGIN) continue;
+    }
+    const effective = cosine - langPen - commodityPen - coveredPen - infraPen - idfPen(matchedFacet) + provenanceAdj(matchedProvenance ?? undefined);
     if (!Number.isFinite(effective) || effective < minCosine) continue;
 
     const facetLeads = Number.isFinite(bestFacet) && bestFacet >= cVal + facetLead;
@@ -177,6 +189,7 @@ export async function catalogueMatches(opts: {
     - commodityPenalty(m.name, m.description, m.topics)
     - (m.matchedFacet && isCommodityText(m.matchedFacet) && coveredFacets.has(normLabel(m.matchedFacet)) ? COVERED_PENALTY : 0)
     - (isInfraFacet(m.matchedFacet) ? INFRA_PENALTY : 0)
+    - idfPen(m.matchedFacet)
     + provenanceAdj(m.matchedProvenance ?? undefined);
   out.sort((a, b) => score(b) - score(a));
 
