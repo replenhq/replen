@@ -20,6 +20,8 @@ type TriageBody = {
   facetModality?: string;
   reasonCode?: string;
   cosine?: number;
+  depsConfirmed?: string[];
+  depsSuperseded?: string[];
 };
 
 const VALID_VERDICTS = ["adopt", "port", "skip", "defer"] as const;
@@ -137,8 +139,31 @@ export async function POST(req: Request) {
     console.warn(`[triage] repo_quality recompute failed for repo ${repoId}:`, e);
   }
 
+  const cleanDeps = (v: unknown): string[] =>
+    Array.isArray(v) ? Array.from(new Set(v.filter((d): d is string => typeof d === "string").map((d) => d.trim().toLowerCase()).filter(Boolean))).slice(0, 20) : [];
+  const depsConfirmed = cleanDeps(body.depsConfirmed);
+  const depsSuperseded = cleanDeps(body.depsSuperseded);
+  if (depsConfirmed.length > 0 && projectId != null) {
+    try {
+      const proj = await db.select({ dv: schema.projectProfiles.depVersions }).from(schema.projectProfiles)
+        .where(and(eq(schema.projectProfiles.id, projectId), eq(schema.projectProfiles.userId, auth.userId))).get();
+      let map: Record<string, string> = {};
+      try { map = proj?.dv ? (JSON.parse(proj.dv) as Record<string, string>) : {}; } catch { map = {}; }
+      let changed = false;
+      for (const d of depsConfirmed) if (!(d in map)) { map[d] = "unknown"; changed = true; }
+      if (changed) await db.update(schema.projectProfiles).set({ depVersions: JSON.stringify(map), updatedAt: new Date() })
+        .where(eq(schema.projectProfiles.id, projectId));
+    } catch (e) { console.warn(`[triage] depsConfirmed merge failed for project ${projectId}:`, e); }
+  }
+  for (const tool of depsSuperseded) {
+    try {
+      await db.insert(schema.toolPrefs).values({ userId: auth.userId, tool, migrateOff: true, updatedAt: new Date() })
+        .onConflictDoUpdate({ target: [schema.toolPrefs.userId, schema.toolPrefs.tool], set: { migrateOff: true, updatedAt: new Date() } });
+    } catch (e) { console.warn(`[triage] depsSuperseded migrate-off failed for ${tool}:`, e); }
+  }
+
   return NextResponse.json(
-    { ok: true, eventId: inserted?.id, repoId, projectId, verdict: body.verdict },
+    { ok: true, eventId: inserted?.id, repoId, projectId, verdict: body.verdict, depsConfirmed: depsConfirmed.length, depsSuperseded: depsSuperseded.length },
     { headers: corsHeaders },
   );
 }

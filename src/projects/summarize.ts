@@ -315,7 +315,7 @@ export function reconcileCapabilities(tags: string[], specs: CapabilitySpec[]): 
     seen.add(k);
     const s = byTag.get(k);
     if (s) {
-      out.push({ tag, descriptor: s.descriptor, modality: s.modality.length ? s.modality : inferCapabilityModality(tag, s.descriptor), provenance: s.provenance ?? (s.descriptor ? "grounded" : "inferred") });
+      out.push({ tag, descriptor: s.descriptor, modality: s.modality.length ? s.modality : inferCapabilityModality(tag, s.descriptor), provenance: s.provenance ?? (s.descriptor ? "grounded" : "inferred"), paths: s.paths });
     } else {
       out.push({ tag, descriptor: "", modality: inferCapabilityModality(tag), provenance: "extracted" });
     }
