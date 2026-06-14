@@ -49,6 +49,21 @@ export async function suggestUpgrades(usedSolutionNames: string[]): Promise<Keys
   return out;
 }
 
+export async function coveredCapabilities(usedSolutionNames: string[]): Promise<Set<string>> {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const wanted = new Set(usedSolutionNames.map(norm).filter(Boolean));
+  if (wanted.size === 0) return new Set();
+  const sols = await db.select({ id: schema.keystoneSolutions.id, normName: schema.keystoneSolutions.normName }).from(schema.keystoneSolutions);
+  const myIds = sols.filter((s) => wanted.has(s.normName)).map((s) => s.id);
+  if (myIds.length === 0) return new Set();
+  const fills = await db.select({ toId: schema.keystoneEdges.toId }).from(schema.keystoneEdges)
+    .where(and(eq(schema.keystoneEdges.kind, "fills"), eq(schema.keystoneEdges.fromKind, "solution"), inArray(schema.keystoneEdges.fromId, myIds)));
+  if (fills.length === 0) return new Set();
+  const capIds = new Set(fills.map((f) => f.toId));
+  const caps = await db.select({ id: schema.keystoneCapabilities.id, normLabel: schema.keystoneCapabilities.normLabel }).from(schema.keystoneCapabilities);
+  return new Set(caps.filter((c) => capIds.has(c.id)).map((c) => norm(c.normLabel)));
+}
+
 import { cosineSimilarity, parseStoredEmbedding, parseStoredFacetEmbeddings } from "./embeddings";
 
 export type PracticeTransfer = {

@@ -13,7 +13,7 @@ import { findSimilarProjectPromotions } from "@/lib/cross-user-promote";
 import { parseDepVersionNames, parseTechSummaryDeps, vendorForDep } from "@/fetchers/stack-watch/registry";
 import { clientUpgradeNudge, withUpgradeNudge } from "@/lib/client-version";
 import { loadModalitySuppressions, loadTriageContext, loadDeferRechecks, normFacetLabel } from "@/lib/triage-memory";
-import { suggestUpgrades, suggestPracticeTransfer } from "@/lib/keystone";
+import { suggestUpgrades, suggestPracticeTransfer, coveredCapabilities } from "@/lib/keystone";
 import { computeLeaps, type Leap } from "@/graph/leaps";
 import { pricingPs, pricingUserTokens } from "@/pricing/surface";
 import { announcementPs } from "@/announcements/surface";
@@ -365,10 +365,16 @@ export async function GET(req: Request) {
   const MIN_FACETS_FOR_CATALOGUE = Math.max(0, parseInt(process.env.REPLEN_MIN_FACETS_FOR_CATALOGUE ?? "3", 10) || 3);
 
   const MIN_COSINE = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_MIN_COSINE ?? "0.48")));
+  const HEADLINE_MARGIN = Math.max(0, parseFloat(process.env.REPLEN_HEADLINE_MARGIN ?? "0.06"));
   const applyFloor = !!scopedProject && filterMode !== "zero-knowledge";
   const projectFloor = applyFloor ? await calibratedFloor(auth.userId, scopedProjectId, MIN_COSINE) : MIN_COSINE;
   const INFERRED_PREMIUM = Math.max(0, parseFloat(process.env.REPLEN_INFERRED_FACET_PREMIUM ?? "0.07"));
   const needsProvenancePremium = (p: Provenance | null | undefined) => p === "inferred" || p === "ambiguous";
+
+  const coveredCaps = applyFloor ? await coveredCapabilities([...productDeps]).catch(() => new Set<string>()) : new Set<string>();
+  const COVERED_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_COVERED_PENALTY ?? "0.08"));
+  const normForCover = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const isCovered = (facet: string | null | undefined) => !!facet && coveredCaps.size > 0 && coveredCaps.has(normForCover(facet));
 
   const FACET_CAL_PCTL = Math.min(0.99, Math.max(0.5, parseFloat(process.env.REPLEN_FACET_CAL_PCTL ?? "0.85")));
   const FACET_CAL_MARGIN = Math.max(0, parseFloat(process.env.REPLEN_FACET_CAL_MARGIN ?? "0.04"));
@@ -527,6 +533,7 @@ export async function GET(req: Request) {
     let rank = cosine ?? -1;
     rank += tasteBoost(candVec, taste);
     rank += priorBoost(outcomePriors.source, sourcePrefix(c.source));
+    if (isCovered(matchedFacet)) rank -= COVERED_PENALTY;
     if (matchedFacet) {
       rank += priorBoost(outcomePriors.facet, matchedFacet);
       const nf = normFacetLabel(matchedFacet);
@@ -800,6 +807,7 @@ export async function GET(req: Request) {
       const pushed = catalogueOut[catalogueOut.length - 1];
       if (isCopyleft(m.license)) pushed.whyShortlisted += copyleftNote;
       let cRank = m.cosine + (m.tasteAdj ?? 0) + priorBoost(outcomePriors.source, "catalogue");
+      if (isCovered(m.matchedFacet)) cRank -= COVERED_PENALTY;
       if (m.matchedFacet) {
         cRank += priorBoost(outcomePriors.facet, m.matchedFacet);
         const nf = normFacetLabel(m.matchedFacet);
@@ -996,7 +1004,17 @@ export async function GET(req: Request) {
   }
 
   let displayText: string | null = null;
-  if (candidatesOut.length > 0 && scopedProject) {
+  const headlineTop = candidatesOut[0];
+  const headlineWorthy = !!(headlineTop && scopedProject && (
+    headlineTop.dependencyMatch === true ||
+    headlineTop.source === "re-checked" ||
+    (headlineTop.source !== "catalogue-adjacent" && (
+      headlineTop.matchedFacet
+        ? (headlineTop.cosine ?? 0) >= projectFloor + HEADLINE_MARGIN
+        : (headlineTop.cosine ?? 0) >= projectFloor + 2 * HEADLINE_MARGIN
+    ))
+  ));
+  if (headlineWorthy) {
     const top = candidatesOut[0];
     if (top.dependencyMatch) {
       const lead = top.source.startsWith("spec-watch:")
@@ -1024,6 +1042,30 @@ export async function GET(req: Request) {
       const topDesc = top.description ? ` — ${top.description.slice(0, 80).replace(/\.$/, "")}` : "";
       displayText = `By the way — ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo. Top: \`${top.repo}\`${simStr}${topDesc}. Want me to triage them?`;
     }
+  }
+
+  if (candidatesOut.length > 0 && scopedProject) {
+    try {
+      const now = new Date();
+      await db.insert(schema.matchFeatures).values(candidatesOut.map((c, i) => ({
+        userId: auth.userId,
+        projectId: scopedProjectId ?? null,
+        fullName: c.repo.toLowerCase(),
+        surfacedAt: now,
+        cosine: typeof c.cosine === "number" ? c.cosine : null,
+        matchedFacet: c.matchedFacet ?? null,
+        facetModality: null,
+        matchedProvenance: c.matchedProvenance ?? null,
+        source: c.source ?? null,
+        repoShape: c.repoShape ?? null,
+        stars: typeof c.stars === "number" ? c.stars : null,
+        language: c.language ?? null,
+        depMatch: !!c.dependencyMatch,
+        covered: isCovered(c.matchedFacet),
+        position: i,
+        headlined: i === 0 && headlineWorthy,
+      })));
+    } catch (e) { console.warn("[inventory] match-feature log failed (non-fatal):", e); }
   }
 
   let leapOut: Leap | null = null;

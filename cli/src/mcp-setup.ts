@@ -7,6 +7,8 @@ import { installSkills } from "./skill-install.js";
 
 const SERVER_NAME = "replen";
 
+const MCP_PKG = "@replen/mcp@^1";
+
 const CLAUDE_CONFIG = join(homedir(), ".claude.json");
 const CLAUDE_SETTINGS = join(homedir(), ".claude", "settings.json");
 const CODEX_CONFIG = join(homedir(), ".codex", "config.toml");
@@ -71,7 +73,7 @@ function setupClaude(token: string, base: string): HostSetupResult {
     mcpServers[SERVER_NAME] = {
       type: "stdio",
       command: "npx",
-      args: ["-y", "@replen/mcp"],
+      args: ["-y", MCP_PKG],
       env: { DIGEST_BASE_URL: base, DIGEST_TOKEN: token },
     };
 
@@ -116,7 +118,7 @@ function setupGemini(token: string, base: string): HostSetupResult {
 
     mcpServers[SERVER_NAME] = {
       command: "npx",
-      args: ["-y", "@replen/mcp"],
+      args: ["-y", MCP_PKG],
       env: { DIGEST_BASE_URL: base, DIGEST_TOKEN: token },
     };
 
@@ -137,7 +139,7 @@ function setupCodex(token: string, base: string): HostSetupResult {
 
     mcpServers[SERVER_NAME] = {
       command: "npx",
-      args: ["-y", "@replen/mcp"],
+      args: ["-y", MCP_PKG],
       env: { DIGEST_BASE_URL: base, DIGEST_TOKEN: token },
     };
 

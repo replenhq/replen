@@ -950,3 +950,27 @@ export const keystoneSurfaces = sqliteTable(
   },
   (t) => ({ uniqUserProjectUpgrade: uniqueIndex("uniq_keystone_surface").on(t.userId, t.projectId, t.upgradeKey) }),
 );
+
+export const matchFeatures = sqliteTable(
+  "match_features",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    projectId: integer("project_id").references(() => projectProfiles.id, { onDelete: "set null" }),
+    fullName: text("full_name").notNull(),
+    surfacedAt: integer("surfaced_at", { mode: "timestamp" }).notNull(),
+    cosine: real("cosine"),
+    matchedFacet: text("matched_facet"),
+    facetModality: text("facet_modality"),
+    matchedProvenance: text("matched_provenance"),
+    source: text("source"),
+    repoShape: text("repo_shape"),
+    stars: integer("stars"),
+    language: text("language"),
+    depMatch: integer("dep_match", { mode: "boolean" }).notNull().default(false),
+    covered: integer("covered", { mode: "boolean" }).notNull().default(false),
+    position: integer("position").notNull(),
+    headlined: integer("headlined", { mode: "boolean" }).notNull().default(false),
+  },
+  (t) => ({ byUserName: index("idx_match_features_user_name").on(t.userId, t.fullName) }),
+);
