@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { authenticate, corsHeaders } from "../../mcp/_auth";
 import { recall } from "@/graph/recall";
 
-const VALID_VERDICTS = new Set(["adopt", "port", "skip", "defer"]);
+const VALID_VERDICTS = new Set(["adopt", "port", "cherry-pick", "clean-room", "upgrade", "skip", "defer"]);
 
 export async function POST(req: Request) {
   const auth = await authenticate(req);

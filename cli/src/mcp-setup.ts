@@ -7,7 +7,18 @@ import { installSkills } from "./skill-install.js";
 
 const SERVER_NAME = "replen";
 
-const MCP_PKG = "@replen/mcp@^1";
+let MCP_PKG = "@replen/mcp@^1";
+
+async function resolveMcpPkg(): Promise<string> {
+  try {
+    const res = await fetch("https://registry.npmjs.org/@replen/mcp/latest", { signal: AbortSignal.timeout(3000) });
+    if (res.ok) {
+      const j = (await res.json()) as { version?: string };
+      if (typeof j.version === "string" && j.version) return `@replen/mcp@${j.version}`;
+    }
+  } catch { }
+  return "@replen/mcp@^1";
+}
 
 const CLAUDE_CONFIG = join(homedir(), ".claude.json");
 const CLAUDE_SETTINGS = join(homedir(), ".claude", "settings.json");
@@ -29,6 +40,9 @@ const REPLEN_AUTO_ALLOW = [
 
 export async function setupMcp(token: string, base: string): Promise<void> {
   console.log(`  Wiring replen MCP into agent configs…`);
+
+  MCP_PKG = await resolveMcpPkg();
+  console.log(`  MCP version pinned to ${MCP_PKG}`);
 
   const results: HostSetupResult[] = [];
   results.push(setupClaude(token, base));

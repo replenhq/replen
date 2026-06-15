@@ -264,6 +264,23 @@ export const triageEvents = sqliteTable(
   })
 );
 
+export const triageInsights = sqliteTable(
+  "triage_insights",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    text: text("text").notNull(),
+    viaCandidateRepoId: integer("via_candidate_repo_id").references(() => repos.id, { onDelete: "set null" }),
+    appliesToProjectId: integer("applies_to_project_id").references(() => projectProfiles.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxUserCreated: index("idx_triage_insights_user_created").on(t.userId, t.createdAt),
+    idxUserKind: index("idx_triage_insights_user_kind").on(t.userId, t.kind),
+  })
+);
+
 export const repoQuality = sqliteTable(
   "repo_quality",
   {
