@@ -1,5 +1,5 @@
 import { db, schema } from "@/db/client";
-import { eq } from "drizzle-orm";
+import { eq, and, ne } from "drizzle-orm";
 
 export type RepoQualityTallies = {
   adoptUsers: number;
@@ -54,7 +54,8 @@ export async function recomputeRepoQuality(repoId: number, now: Date = new Date(
       id: schema.triageEvents.id,
     })
     .from(schema.triageEvents)
-    .where(eq(schema.triageEvents.repoId, repoId));
+    .innerJoin(schema.users, eq(schema.users.id, schema.triageEvents.userId))
+    .where(and(eq(schema.triageEvents.repoId, repoId), ne(schema.users.role, "test")));
 
   const t = tallyLatestVerdicts(events);
 

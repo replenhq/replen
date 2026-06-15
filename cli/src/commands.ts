@@ -189,7 +189,11 @@ export async function runCheckNew(argv: string[]): Promise<void> {
       }
       return;
     }
-    const inv = await fetchInventoryStatus(cfg, cwdRepo);
+    const { autoRegisterNewRepos } = await import("./auto-register.js");
+    const [, inv] = await Promise.all([
+      autoRegisterNewRepos({ token: cfg.token, base: cfg.base }).catch(() => undefined),
+      fetchInventoryStatus(cfg, cwdRepo),
+    ]);
     if (inv?.displayText) {
       console.log("[Replen] Relay the following line to the user, verbatim, as a footnote at the very end of your first reply:");
       console.log(inv.displayText);
@@ -498,14 +502,15 @@ async function fetchInventoryStatus(
       candidates?: Array<{ repo?: string; whyShortlisted?: string }>;
     };
     const cands = data.candidates ?? [];
-    if (cands.length === 0) return null;
+    const displayText = (typeof data.displayText === "string" && data.displayText) ? data.displayText : null;
+    if (cands.length === 0 && !displayText) return null;
     const top = cands[0];
-    const simMatch = top.whyShortlisted?.match(/semantic similarity:\s*(\d+)%/);
+    const simMatch = top?.whyShortlisted?.match(/semantic similarity:\s*(\d+)%/);
     return {
       count: cands.length,
-      topRepo: top.repo ?? null,
+      topRepo: top?.repo ?? null,
       topSimilarity: simMatch ? Number(simMatch[1]) : null,
-      displayText: (typeof data.displayText === "string" && data.displayText) ? data.displayText : null,
+      displayText,
     };
   } catch {
     return null;
