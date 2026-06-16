@@ -38,6 +38,7 @@ const JS_FAMILY = new Set(["javascript", "typescript", "coffeescript"]);
 const CROSS_LANG_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_CROSSLANG_PENALTY ?? "0.06"));
 
 const COVERED_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_COVERED_PENALTY ?? "0.10"));
+const SEMANTIC_FLOOR_PREMIUM = Math.max(0, parseFloat(process.env.REPLEN_SEMANTIC_FLOOR_PREMIUM ?? "0.03"));
 const normLabel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 const COMMODITY_RE = /\b(css|tailwind|scss|sass|less|postcss|css-?in-?js|styled-?components?|stylesheet|styling|theming|themes?|design-?systems?|ui-?kit|ui-?components?|ui-?library|component-?librar(?:y|ies)|headless-?ui|chart|charts|charting|dataviz|data-?visualization|d3|echarts|plotly|graphing|icons?|iconsets?|fonts?|typography|animations?|transitions?|carousel|sliders?|modals?|dialog|tooltips?|popovers?|dropdowns?|datepickers?|date-?pickers?|forms?|form-?validation|state-?management|redux|mobx|zustand|recoil|routing|routers?|bundlers?|webpack|vite|rollup|esbuild|parcel|eslint|prettier|formatters?|linters?|boilerplate|starter-?kits?|scaffold(?:ing)?|markdown-?render(?:er)?|syntax-?highlight(?:ing)?|wysiwyg|rich-?text-?editors?|layout|grid-?system|flexbox|dark-?mode|toasts?|notification-?ui|spinners?|loaders?|skeleton-?ui|datagrids?|data-?grids?|pagination|breadcrumbs?|navbar|sidebar-?ui|avatars?)\b/i;
@@ -156,7 +157,8 @@ export async function catalogueMatches(opts: {
       if (base !== undefined && cosine < base + FACET_CAL_MARGIN) continue;
     }
     const effective = cosine - langPen - commodityPen - coveredPen - infraPen - idfPen(matchedFacet) + provenanceAdj(matchedProvenance ?? undefined);
-    if (!Number.isFinite(effective) || effective < minCosine) continue;
+    const floor = facetLed ? minCosine : minCosine + SEMANTIC_FLOOR_PREMIUM;
+    if (!Number.isFinite(effective) || effective < floor) continue;
 
     const facetLeads = Number.isFinite(bestFacet) && bestFacet >= cVal + facetLead;
     if (r.repoShape === "app" && Number.isFinite(centroidCos) && centroidCos >= competitorCentroid && !facetLeads) continue;
@@ -256,9 +258,15 @@ export async function adjacentMatches(opts: {
     .orderBy(desc(schema.catalogueRepos.stars))
     .limit(SCAN_CAP);
 
+  const facetVecByLabel = new Map<string, number[]>();
+  for (const f of projectFacets) facetVecByLabel.set(f.label.toLowerCase(), f.vec);
+
   const out: AdjacentMatch[] = [];
   const used = new Set<string>();
   for (const a of top) {
+    const probeVec = facetVecByLabel.get(a.nearest.toLowerCase()) ?? null;
+    let bestRepo: typeof repos[number] | null = null;
+    let bestFit = -Infinity;
     for (const r of repos) {
       const fn = r.fullName.toLowerCase();
       if (excludeFullNames.has(fn) || used.has(fn)) continue;
@@ -270,17 +278,24 @@ export async function adjacentMatches(opts: {
       let topics: string[] = [];
       try { topics = r.topics ? JSON.parse(r.topics) : []; } catch { }
       if (commodityPenalty(r.name, r.description, topics) > 0) continue;
-      used.add(fn);
-      out.push({
-        fullName: r.fullName, owner: r.owner, name: r.name, description: r.description,
-        url: r.url, stars: r.stars, language: r.primaryLanguage, license: r.license,
-        topics, repoShape: r.repoShape, cosine: a.cos, matchedFacet: null, matchedProvenance: null, matchedRepo: null,
-        ageDays: r.createdAt ? Math.floor((Date.now() - r.createdAt.getTime()) / 86_400_000) : null,
-        rising: false,
-        adjacentTo: a.nearest, adjacentCapability: a.label,
-      });
-      break;
+      const rv = probeVec ? parseStoredEmbedding(r.embedding) : null;
+      const fit = rv && probeVec ? cosineSimilarity(rv, probeVec) : 0;
+      if (fit > bestFit) { bestFit = fit; bestRepo = r; }
     }
+    if (!bestRepo) continue;
+    if (probeVec && bestFit < adjLo) continue;
+    const r = bestRepo;
+    used.add(r.fullName.toLowerCase());
+    let topics: string[] = [];
+    try { topics = r.topics ? JSON.parse(r.topics) : []; } catch { }
+    out.push({
+      fullName: r.fullName, owner: r.owner, name: r.name, description: r.description,
+      url: r.url, stars: r.stars, language: r.primaryLanguage, license: r.license,
+      topics, repoShape: r.repoShape, cosine: a.cos, matchedFacet: null, matchedProvenance: null, matchedRepo: null,
+      ageDays: r.createdAt ? Math.floor((Date.now() - r.createdAt.getTime()) / 86_400_000) : null,
+      rising: false,
+      adjacentTo: a.nearest, adjacentCapability: a.label,
+    });
     if (out.length >= limit) break;
   }
   return out;

@@ -112,7 +112,7 @@ export async function GET(req: Request) {
               "(2) derive 8-15 SPECIFIC, grounded capabilities as {tag, descriptor, modality, paths} objects (descriptor = one sentence grounded in the real code: the data it operates on, the task, key constraints; modality from image/video/timeseries/tabular/text/audio/geospatial/graph/3d/code/network, or []); " +
               "(3) call replen_set_capabilities (mode='replace') with those capabilities, plus a short grounded `report` and a 1-2 sentence `purpose` when you can; " +
               "(4) read the lockfile and call replen_set_versions with the resolved direct dependency versions; " +
-              "(5) call replen_set_tags with a DENSE, RANKED domain tag cloud (aim 25-50+, most-central first) — the WORLD the project operates in: sector + synonyms ('estate-agents','letting-agents','property','proptech'), job-to-be-done ('lead-generation','lead-routing'), and entities/data ('uk-postcodes','uk-addresses','landlords','property-listings'). DISAMBIGUATE BY DENSITY: for any ambiguous term emit its synonyms/abbreviations/neighbours too (not just 'uas' but 'unmanned-systems','uav','drone','drones','military-drones') so the collective pins the meaning. GROUNDED ONLY. EXCLUDE stack ('typescript'/'next.js'/'react'/'firebase' — those go via replen_set_versions) and generic SaaS plumbing ('auth','signup','subscription-management','crud'). The auto-detected stack tags from registration are near-useless for matching; the dense domain cloud is what lets matching surface relevant candidates instead of generic frameworks. " +
+              "(5) call replen_set_tags with a DENSE, RANKED domain tag cloud (aim 25-50+, most-central first) — the WORLD the project operates in: sector + synonyms ('estate-agents','letting-agents','property','proptech'), job-to-be-done ('lead-generation','lead-routing'), and entities/data ('uk-postcodes','uk-addresses','landlords','property-listings'). DISAMBIGUATE BY DENSITY: for any ambiguous term emit its synonyms/abbreviations/neighbours too (not just 'uas' but 'unmanned-systems','uav','drone','drones','military-drones') so the collective pins the meaning. QUALIFY AMBIGUOUS HEAD-NOUNS with the domain ('estate-agent-matching' not 'agent-matching') so a bare noun doesn't drag the centroid toward the wrong field. GROUNDED ONLY. EXCLUDE stack ('typescript'/'next.js'/'react'/'firebase' — those go via replen_set_versions) and generic SaaS plumbing ('auth','signup','subscription-management','crud'). The auto-detected stack tags from registration are near-useless for matching; the dense domain cloud is what lets matching surface relevant candidates instead of generic frameworks. " +
               "Matching then works on the next replen_match. Lead with the one-line offer; only do the work if the user accepts.",
           },
           { headers: corsHeaders },
@@ -370,19 +370,6 @@ export async function GET(req: Request) {
   }
   const coveredSkipFacets = new Set<string>();
   for (const slug of productSlugs) for (const f of prior.coveredSkips.get(slug) ?? []) coveredSkipFacets.add(f);
-  const probeFacets = projectFacets.filter((f) => {
-    const nf = normFacetLabel(f.label);
-    if (goalLabels.has(nf)) return true;
-    if (isGenericProbeFacetLabel(f.label)) return false;
-    if (coveredSkipFacets.has(nf)) return false;
-    return true;
-  });
-  const facetModsByLabel = new Map<string, Modality[]>();
-  for (const f of projectFacets) {
-    if (!f.modality?.length) continue;
-    const k = normFacetLabel(f.label);
-    facetModsByLabel.set(k, [...new Set([...(facetModsByLabel.get(k) ?? []), ...f.modality])]);
-  }
   const knownRepoFullNames = new Set<string>();
   const coveredFacets = new Set<string>();
   const normLabel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -390,6 +377,20 @@ export async function GET(req: Request) {
     coveredFacets.add(normLabel(d));
     const v = vendorForDep(d);
     if (v) { knownRepoFullNames.add(v.githubRepo.toLowerCase()); coveredFacets.add(normLabel(v.name)); }
+  }
+  const probeFacets = projectFacets.filter((f) => {
+    const nf = normFacetLabel(f.label);
+    if (goalLabels.has(nf)) return true;
+    if (isGenericProbeFacetLabel(f.label)) return false;
+    if (coveredSkipFacets.has(nf)) return false;
+    if (coveredFacets.has(normLabel(f.label))) return false;
+    return true;
+  });
+  const facetModsByLabel = new Map<string, Modality[]>();
+  for (const f of projectFacets) {
+    if (!f.modality?.length) continue;
+    const k = normFacetLabel(f.label);
+    facetModsByLabel.set(k, [...new Set([...(facetModsByLabel.get(k) ?? []), ...f.modality])]);
   }
   const ownProjects = await db
     .select({ full: schema.projectProfiles.githubFullName })
@@ -407,6 +408,7 @@ export async function GET(req: Request) {
   const MIN_FACETS_FOR_CATALOGUE = Math.max(0, parseInt(process.env.REPLEN_MIN_FACETS_FOR_CATALOGUE ?? "3", 10) || 3);
 
   const MIN_COSINE = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_MIN_COSINE ?? "0.48")));
+  const SEMANTIC_FLOOR_PREMIUM = Math.max(0, parseFloat(process.env.REPLEN_SEMANTIC_FLOOR_PREMIUM ?? "0.03"));
   const HEADLINE_MARGIN = Math.max(0, parseFloat(process.env.REPLEN_HEADLINE_MARGIN ?? "0.06"));
   const applyFloor = !!scopedProject && filterMode !== "zero-knowledge";
   const projectFloor = applyFloor ? await calibratedFloor(auth.userId, scopedProjectId, MIN_COSINE) : MIN_COSINE;
@@ -553,6 +555,7 @@ export async function GET(req: Request) {
 
     if (applyFloor && !depMatch) {
       let bar = projectFloor + (matchedFacet !== null && needsProvenancePremium(matchedProvenance) ? INFERRED_PREMIUM : 0);
+      if (matchedFacet === null) bar = Math.max(bar, projectFloor + SEMANTIC_FLOOR_PREMIUM);
       if (matchedFacet !== null) {
         const base = facetBaseline.get(matchedFacet);
         if (base !== undefined) bar = Math.max(bar, base + FACET_CAL_MARGIN);
@@ -1048,12 +1051,13 @@ export async function GET(req: Request) {
 
   let displayText: string | null = null;
   const headlineTop = candidatesOut[0];
+  const facetHeadlineBar = projectFloor + (headlineTop?.matchedProvenance === "grounded" ? HEADLINE_MARGIN / 2 : HEADLINE_MARGIN);
   const headlineWorthy = !!(headlineTop && scopedProject && (
     headlineTop.dependencyMatch === true ||
     headlineTop.source === "re-checked" ||
     (headlineTop.source !== "catalogue-adjacent" && (
       headlineTop.matchedFacet
-        ? (headlineTop.cosine ?? 0) >= projectFloor + HEADLINE_MARGIN
+        ? (headlineTop.cosine ?? 0) >= facetHeadlineBar
         : (headlineTop.cosine ?? 0) >= projectFloor + 2 * HEADLINE_MARGIN
     ))
   ));
