@@ -5,7 +5,7 @@ import { parseStoredFacetEmbeddings, parseStoredEmbedding, cosineSimilarity, nor
 import { deriveProductKey } from "../projects/product-key";
 import { louvain } from "./community";
 import { type Modality, type Provenance } from "../projects/modality";
-import { isNoiseFacetLabel } from "../projects/doc-sections";
+import { isNoiseFacetLabel, isGenericProbeFacetLabel } from "../projects/doc-sections";
 import { parseTechSummaryDeps } from "../fetchers/stack-watch/registry";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -61,15 +61,13 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
 
   const projCentroid = new Map<string, number[] | null>();
   const projCaps = new Map<string, Set<string>>();
+  const productMembers = new Map<string, string[]>();
   for (const p of projects) {
     addNode({ kind: "project", nodeKey: p.slug, label: p.name ?? p.slug, data: { slug: p.slug, name: p.name, githubFullName: p.githubFullName } });
     projCentroid.set(p.slug, parseStoredEmbedding(p.embedding ?? null));
 
     const productKey = p.productKey ?? deriveProductKey(p.githubFullName);
-    if (productKey) {
-      addNode({ kind: "product", nodeKey: productKey, label: productKey, data: { key: productKey } });
-      edges.push({ kind: "MEMBER_OF", srcKey: nk("project", p.slug), dstKey: nk("product", productKey), weight: null, data: {} });
-    }
+    if (productKey) (productMembers.get(productKey) ?? productMembers.set(productKey, []).get(productKey)!).push(p.slug);
 
     let versions: Record<string, string> = {};
     try { versions = p.depVersions ? JSON.parse(p.depVersions) : {}; } catch { }
@@ -103,6 +101,12 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
       if (provenance === "ambiguous") continue;
       rawFacets.push({ slug: p.slug, key, label, vec: f.vec, modality: f.modality ?? [], provenance, paths: f.paths ?? [] });
     }
+  }
+
+  for (const [productKey, members] of productMembers) {
+    if (members.length < 2) continue;
+    addNode({ kind: "product", nodeKey: productKey, label: productKey, data: { key: productKey, repoCount: members.length } });
+    for (const slug of members) edges.push({ kind: "MEMBER_OF", srcKey: nk("project", slug), dstKey: nk("product", productKey), weight: null, data: {} });
   }
 
   const MERGE_MIN = Math.min(1, Math.max(0.85, parseFloat(process.env.REPLEN_GRAPH_MERGE_MIN ?? "0.92")));
@@ -249,7 +253,10 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
   for (let i = 0; i < slugs.length; i++) {
     for (let j = i + 1; j < slugs.length; j++) {
       const a = projCentroid.get(slugs[i]); const b = projCentroid.get(slugs[j]);
-      const shared = [...(projCaps.get(slugs[i]) ?? [])].filter((c) => projCaps.get(slugs[j])?.has(c));
+      const shared = [...(projCaps.get(slugs[i]) ?? [])]
+        .filter((c) => projCaps.get(slugs[j])?.has(c))
+        .map((c) => nodes.get(nk("capability", c))?.label ?? c)
+        .filter((label) => !isGenericProbeFacetLabel(label));
       const cos = a && b ? cosineSimilarity(a, b) : NaN;
       if ((Number.isFinite(cos) && cos >= RELATES_MIN) || shared.length >= 2) {
         edges.push({ kind: "RELATES_TO", srcKey: nk("project", slugs[i]), dstKey: nk("project", slugs[j]), weight: Number.isFinite(cos) ? cos : null, data: { sharedCaps: shared.slice(0, 12) } });
@@ -279,6 +286,9 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
     const at = e.createdAt?.getTime() ?? 0;
     if (!prev || at > (prev.createdAt?.getTime() ?? 0) || (at === (prev.createdAt?.getTime() ?? 0) && e.id > prev.id)) latestEval.set(k, e);
   }
+  const insights = await db.select().from(schema.triageInsights)
+    .where(eq(schema.triageInsights.userId, userId));
+  for (const ins of insights) if (ins.viaCandidateRepoId != null) repoIds.add(ins.viaCandidateRepoId);
   const repoRows = repoIds.size
     ? await db.select({ id: schema.repos.id, owner: schema.repos.owner, name: schema.repos.name, stars: schema.repos.stars, url: schema.repos.url })
         .from(schema.repos)
@@ -299,6 +309,26 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
     if (e.matchedFacet) {
       const capKey = norm(e.matchedFacet);
       if (capKey && nodes.has(nk("capability", capKey))) edges.push({ kind: "FILLS", srcKey: nk("candidate", candKey), dstKey: nk("capability", capKey), weight: null, data: {} });
+    }
+  }
+
+  for (const ins of insights) {
+    const kind = ins.kind === "boundary" ? "boundary" : "lesson";
+    const key = `insight-${ins.id}`;
+    addNode({ kind, nodeKey: key, label: ins.text.slice(0, 80), data: { id: ins.id, kind, text: ins.text, createdAt: ins.createdAt.toISOString() } });
+    const slug = ins.appliesToProjectId != null ? projIdToSlug.get(ins.appliesToProjectId) : null;
+    if (slug && projects.some((p) => p.slug === slug)) {
+      edges.push({ kind: "INSIGHT_FOR", srcKey: nk("project", slug), dstKey: nk(kind, key), weight: null, data: {} });
+    }
+    if (ins.viaCandidateRepoId != null) {
+      const repo = repoById.get(ins.viaCandidateRepoId);
+      if (repo) {
+        const candKey = `${repo.owner}/${repo.name}`.toLowerCase();
+        if (!nodes.has(nk("candidate", candKey))) {
+          addNode({ kind: "candidate", nodeKey: candKey, label: `${repo.owner}/${repo.name}`, data: { fullName: `${repo.owner}/${repo.name}`, stars: repo.stars, url: repo.url } });
+        }
+        edges.push({ kind: "FROM_CANDIDATE", srcKey: nk(kind, key), dstKey: nk("candidate", candKey), weight: null, data: {} });
+      }
     }
   }
 
@@ -368,6 +398,88 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
     }
   }
 
+  const MIN_DOMAIN_USERS = Math.max(2, parseInt(process.env.REPLEN_CATALOGUE_MIN_USERS ?? "2", 10) || 2);
+  const DOMAIN_NODE_CAP = Math.max(10, parseInt(process.env.REPLEN_GRAPH_DOMAIN_CAP ?? "80", 10) || 80);
+  const parseTags = (raw: string | null): string[] => {
+    try { const a = JSON.parse(raw ?? "[]"); return Array.isArray(a) ? a.filter((t): t is string => typeof t === "string") : []; }
+    catch { return []; }
+  };
+  const domainProjects = new Map<string, Set<string>>();
+  for (const p of projects) {
+    for (const t of parseTags(p.tags)) {
+      const tag = t.trim().toLowerCase();
+      if (!tag) continue;
+      const s = domainProjects.get(tag) ?? new Set<string>();
+      s.add(p.slug); domainProjects.set(tag, s);
+    }
+  }
+  const crossUserDomain = new Map<string, number>();
+  {
+    const allTagRows = await db
+      .select({ userId: schema.projectProfiles.userId, tags: schema.projectProfiles.tags, role: schema.users.role })
+      .from(schema.projectProfiles)
+      .leftJoin(schema.users, eq(schema.projectProfiles.userId, schema.users.id))
+      .where(eq(schema.projectProfiles.active, true));
+    const tagUsers = new Map<string, Set<number>>();
+    for (const r of allTagRows) {
+      if (r.role === "test" || r.userId == null) continue;
+      for (const t of parseTags(r.tags)) {
+        const tag = t.trim().toLowerCase(); if (!tag) continue;
+        const s = tagUsers.get(tag) ?? new Set<number>(); s.add(r.userId); tagUsers.set(tag, s);
+      }
+    }
+    for (const [tag, users] of tagUsers) if (users.size >= MIN_DOMAIN_USERS) crossUserDomain.set(tag, users.size);
+  }
+  const domainNodes = [...domainProjects.entries()]
+    .filter(([tag, slugs]) => slugs.size >= 2 || crossUserDomain.has(tag))
+    .sort((a, b) => (b[1].size - a[1].size) || ((crossUserDomain.get(b[0]) ?? 0) - (crossUserDomain.get(a[0]) ?? 0)))
+    .slice(0, DOMAIN_NODE_CAP);
+  for (const [tag, slugs] of domainNodes) {
+    const crossUsers = crossUserDomain.get(tag);
+    addNode({ kind: "domain", nodeKey: tag, label: tag, data: { tag, projectCount: slugs.size, ...(crossUsers ? { crossUserUsers: crossUsers } : {}) } });
+    for (const slug of slugs) edges.push({ kind: "IN_DOMAIN", srcKey: nk("project", slug), dstKey: nk("domain", tag), weight: null, data: {} });
+  }
+
+  {
+    const dKeys = domainNodes.map(([tag]) => tag);
+    const dSlugs = new Map(domainNodes.map(([tag, s]) => [tag, s] as const));
+    const dCooc: Array<{ a: string; b: string; w: number }> = [];
+    for (let i = 0; i < dKeys.length; i++) {
+      const ai = dSlugs.get(dKeys[i])!;
+      const neigh: Array<{ k: string; w: number }> = [];
+      for (let jx = 0; jx < dKeys.length; jx++) {
+        if (i === jx) continue;
+        const bj = dSlugs.get(dKeys[jx])!;
+        let shared = 0; for (const s of ai) if (bj.has(s)) shared++;
+        if (shared >= 2) neigh.push({ k: dKeys[jx], w: shared });
+      }
+      neigh.sort((x, y) => y.w - x.w);
+      for (const { k, w } of neigh.slice(0, 6)) {
+        if (dKeys[i] < k) {
+          edges.push({ kind: "RELATED_DOMAIN", srcKey: nk("domain", dKeys[i]), dstKey: nk("domain", k), weight: w, data: { sharedProjects: w } });
+          dCooc.push({ a: dKeys[i], b: k, w });
+        }
+      }
+    }
+    if (dKeys.length) {
+      const didx = new Map<string, number>(); dKeys.forEach((k, i) => didx.set(k, i));
+      const dEdges = dCooc.map((e) => ({ a: didx.get(e.a)!, b: didx.get(e.b)!, w: e.w }));
+      const dcomm = louvain(dKeys.map((_, i) => i), dEdges);
+      const members = new Map<number, string[]>();
+      dKeys.forEach((k, i) => { const c = dcomm.get(i)!; (members.get(c) ?? members.set(c, []).get(c)!).push(k); });
+      const themeName = new Map<number, string>();
+      for (const [c, ms] of members) {
+        const ranked = ms.slice().sort((x, y) => (dSlugs.get(y)!.size - dSlugs.get(x)!.size));
+        themeName.set(c, ranked.slice(0, 2).join(" / "));
+      }
+      dKeys.forEach((k, i) => {
+        const node = nodes.get(nk("domain", k));
+        const c = dcomm.get(i);
+        if (node && c != null) { node.data.theme = `d${c}`; node.data.themeName = themeName.get(c) ?? null; }
+      });
+    }
+  }
+
   const hashInput = JSON.stringify({
     p: projects.map((p) => [p.slug, p.facetEmbeddings ? sha256(p.facetEmbeddings) : null, p.embeddingContentHash, p.productKey, p.depVersions ? sha256(p.depVersions) : null, p.techSummary ? sha256(p.techSummary) : null]).sort(),
     e: [...latestEval.values()].map((e) => [e.id, e.verdict, e.reasonCode]).sort(),
@@ -375,6 +487,8 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
     c: curations.map((c) => [c.normLabel, c.action, c.target]).sort(),
     t: toolPrefRows.map((t) => [t.tool, t.plan, t.migrateOff]).sort(),
     g: goalRows.map((g) => [g.id, g.label, g.projectSlug]).sort(),
+    d: [...domainProjects].filter(([, s]) => s.size >= 2).map(([tag, s]) => [tag, s.size]).sort(),
+    i: insights.map((x) => [x.id, x.kind, x.appliesToProjectId, x.viaCandidateRepoId]).sort(),
   });
   const hash = sha256(hashInput);
 

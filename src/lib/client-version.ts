@@ -31,7 +31,8 @@ export async function clientUpgradeNudge(clientHeader: string | null): Promise<s
   const latest = await latestMcpVersion();
   if (!latest) return "";
   const cur = clientHeader?.match(/(\d+\.\d+\.\d+)/)?.[1] ?? null;
-  if (cur && !semverLt(cur, latest)) return "";
+  if (!cur) return "";
+  if (!semverLt(cur, latest)) return "";
   return "_Heads up, a newer Replen is available (this is how you get new features like Leaps and Recall). Run `npx -y @replen/mcp@latest` and restart your session to update — it clears the stale npx cache._";
 }
 

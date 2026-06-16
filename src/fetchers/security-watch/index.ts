@@ -2,7 +2,7 @@ import type { Fetcher, FetchedCandidate } from "../types";
 import { db, schema } from "../../db/client";
 import { and, eq } from "drizzle-orm";
 import type { DepEcosystem } from "../../projects/manifest-parser";
-import { parseTechSummaryDeps } from "../stack-watch/registry";
+import { parseTechSummaryDeps, parseDepVersionNames } from "../stack-watch/registry";
 
 const WINDOW_DAYS = Math.max(1, parseInt(process.env.REPLEN_SECURITY_WINDOW_DAYS ?? "180", 10) || 180);
 const MAX_DEPS = Math.max(1, parseInt(process.env.REPLEN_SECURITY_MAX_DEPS ?? "60", 10) || 60);
@@ -20,7 +20,7 @@ export const securityWatchFetcher: Fetcher = {
     const userId = ctx.userId;
 
     const projects = await db
-      .select({ techSummary: schema.projectProfiles.techSummary })
+      .select({ techSummary: schema.projectProfiles.techSummary, depVersions: schema.projectProfiles.depVersions })
       .from(schema.projectProfiles)
       .where(and(
         eq(schema.projectProfiles.userId, userId),
@@ -31,7 +31,7 @@ export const securityWatchFetcher: Fetcher = {
     const depEco = new Map<string, DepEcosystem>();
     for (const p of projects) {
       const eco = inferEcosystem(p.techSummary);
-      for (const name of parseTechSummaryDeps(p.techSummary)) {
+      for (const name of new Set([...parseTechSummaryDeps(p.techSummary), ...parseDepVersionNames(p.depVersions)])) {
         if (!depEco.has(name)) depEco.set(name, eco);
       }
     }

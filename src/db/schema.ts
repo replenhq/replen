@@ -176,6 +176,7 @@ export const projectProfiles = sqliteTable(
     slug: text("slug").notNull(),
     path: text("path").notNull(),
     name: text("name").notNull(),
+    primaryLanguage: text("primary_language"),
     readmeMd: text("readme_md"),
     claudeMd: text("claude_md"),
     techSummary: text("tech_summary"),

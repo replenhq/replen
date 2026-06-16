@@ -54,7 +54,7 @@ export async function GET(req: Request) {
     : STEADY_DAYS;
   let windowReason = hasExplicitDays ? "explicit" : "steady";
 
-  const filterMode = (auth.settings.filterMode ?? "tags") as "zero-knowledge" | "tags" | "fingerprint";
+  const filterMode: "zero-knowledge" | "tags" = auth.settings.filterMode === "zero-knowledge" ? "zero-knowledge" : "tags";
 
   let scopedProjectId: number | null = null;
   let scopedProject: typeof schema.projectProfiles.$inferSelect | null = null;
@@ -111,7 +111,8 @@ export async function GET(req: Request) {
               "(1) read the actual source (src/, lib/, app/ — skip node_modules/dist/.next) to understand what it does; " +
               "(2) derive 8-15 SPECIFIC, grounded capabilities as {tag, descriptor, modality, paths} objects (descriptor = one sentence grounded in the real code: the data it operates on, the task, key constraints; modality from image/video/timeseries/tabular/text/audio/geospatial/graph/3d/code/network, or []); " +
               "(3) call replen_set_capabilities (mode='replace') with those capabilities, plus a short grounded `report` and a 1-2 sentence `purpose` when you can; " +
-              "(4) read the lockfile and call replen_set_versions with the resolved direct dependency versions. " +
+              "(4) read the lockfile and call replen_set_versions with the resolved direct dependency versions; " +
+              "(5) call replen_set_tags with a DENSE, RANKED domain tag cloud (aim 25-50+, most-central first) — the WORLD the project operates in: sector + synonyms ('estate-agents','letting-agents','property','proptech'), job-to-be-done ('lead-generation','lead-routing'), and entities/data ('uk-postcodes','uk-addresses','landlords','property-listings'). DISAMBIGUATE BY DENSITY: for any ambiguous term emit its synonyms/abbreviations/neighbours too (not just 'uas' but 'unmanned-systems','uav','drone','drones','military-drones') so the collective pins the meaning. GROUNDED ONLY. EXCLUDE stack ('typescript'/'next.js'/'react'/'firebase' — those go via replen_set_versions) and generic SaaS plumbing ('auth','signup','subscription-management','crud'). The auto-detected stack tags from registration are near-useless for matching; the dense domain cloud is what lets matching surface relevant candidates instead of generic frameworks. " +
               "Matching then works on the next replen_match. Lead with the one-line offer; only do the work if the user accepts.",
           },
           { headers: corsHeaders },
@@ -158,7 +159,7 @@ export async function GET(req: Request) {
   }
 
   let userTagSet = new Set<string>();
-  if (filterMode === "tags" || filterMode === "fingerprint") {
+  if (filterMode === "tags") {
     const tagSourceRows = scopedProjectId
       ? [scopedProject!]
       : await db
@@ -468,7 +469,7 @@ export async function GET(req: Request) {
 
     if (filterMode === "zero-knowledge") {
       reasons.push("zero-knowledge mode: no per-user filter applied");
-    } else if (filterMode === "tags" || filterMode === "fingerprint") {
+    } else {
       try {
         const candTopics: string[] = c.topics ? JSON.parse(c.topics) : [];
         topicHits = candTopics.map((t) => t.toLowerCase()).filter((t) => userTagSet.has(t));
@@ -478,7 +479,8 @@ export async function GET(req: Request) {
       if (userTagSet.size === 0) {
         reasons.push("no project tags configured; showing unfiltered");
       } else if (topicHits.length === 0 && !langHit) {
-        continue;
+        if (!projectEmbedding && probeFacets.length === 0) continue;
+        reasons.push("tag miss — deferring to facet/centroid match + floor");
       } else {
         if (langHit) reasons.push(`language match: ${c.primaryLanguage}`);
         if (topicHits.length > 0) reasons.push(`topic overlap: ${topicHits.slice(0, 3).join(", ")}`);

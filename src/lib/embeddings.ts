@@ -209,7 +209,7 @@ export function projectEmbeddingText(input: {
     parts.push(`Outcome goals: ${input.outcomeGoals.join("; ")}`);
   }
   if (input.tags && input.tags.length > 0) {
-    parts.push(`Stack: ${input.tags.join(", ")}`);
+    parts.push(`Domain & capability context: ${input.tags.join(", ")}`);
   }
   if (input.primaryLanguage) parts.push(`Primary language: ${input.primaryLanguage}`);
   return parts.join(". ");
@@ -225,7 +225,7 @@ const GENERIC_FACETS = new Set([
   "devops", "ci/cd", "infrastructure", "deployment", "monitoring", "analytics",
 ]);
 
-export function selectFacetLabels(labels: Array<string | null | undefined>, cap = 8): string[] {
+export function selectFacetLabels(labels: Array<string | null | undefined>, cap = 40): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of labels) {
@@ -270,7 +270,7 @@ export function parseStoredFacetEmbeddings(raw: string | null | undefined): Face
   }
 }
 
-export const FACET_SCHEME_VERSION = "4";
+export const FACET_SCHEME_VERSION = "5";
 export function facetSetHash(labels: string[]): string {
   return sha256(`${FACET_SCHEME_VERSION}:${labels.map((l) => l.toLowerCase()).join("|")}`);
 }
