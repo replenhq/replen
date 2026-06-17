@@ -2,6 +2,7 @@ import {
   embedBatch,
   selectFacetLabels,
   facetEmbeddingText,
+  projectDomainContext,
   facetSetHash,
   type FacetEmbedding,
 } from "../lib/embeddings";
@@ -17,6 +18,8 @@ export function facetInputsFor(input: {
   claudeMd?: string | null;
   projectName?: string | null;
   projectSlug?: string | null;
+  purpose?: string | null;
+  domainTags?: string[] | null;
 }): { hash: string; inputs: FacetInput[] } {
   const specByTag = new Map<string, CapabilitySpec>();
   for (const c of input.capabilities ?? []) {
@@ -29,6 +32,7 @@ export function facetInputsFor(input: {
   const allTags = [...(input.capabilities ?? []).map((c) => c?.tag), ...bareSource];
   const capLabels = selectFacetLabels(allTags);
 
+  const domainContext = projectDomainContext({ purpose: input.purpose, keyCapabilities: input.keyCapabilities, tags: input.domainTags });
   const inputs: FacetInput[] = [];
   const seen = new Set<string>();
   for (const l of capLabels) {
@@ -39,7 +43,7 @@ export function facetInputsFor(input: {
     const descriptor = spec?.descriptor && spec.descriptor.trim() !== l ? spec.descriptor : null;
     const modality = spec?.modality?.length ? spec.modality : inferCapabilityModality(l, descriptor);
     const provenance: Provenance = spec?.provenance ?? (descriptor ? "grounded" : "inferred");
-    inputs.push({ label: l, text: facetEmbeddingText(l, descriptor), modality, provenance, paths: spec?.paths?.length ? spec.paths : undefined });
+    inputs.push({ label: l, text: facetEmbeddingText(l, descriptor, domainContext), modality, provenance, paths: spec?.paths?.length ? spec.paths : undefined });
   }
   const hash = facetSetHash(inputs.map((f) => `${f.label}::${f.text}::${f.modality.join(",")}::${f.provenance}`));
   return { hash, inputs };

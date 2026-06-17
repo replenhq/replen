@@ -242,10 +242,54 @@ export function selectFacetLabels(labels: Array<string | null | undefined>, cap 
   return out;
 }
 
-export function facetEmbeddingText(label: string, descriptor?: string | null): string {
+export function facetEmbeddingText(label: string, descriptor?: string | null, domainContext?: string | null): string {
   const d = descriptor?.trim();
-  if (d) return `Capability: ${label.trim()} — ${d}`.slice(0, 7000);
-  return `Capability: ${label.trim()}`;
+  const dom = domainContext?.trim();
+  const base = d ? `Capability: ${label.trim()} — ${d}` : `Capability: ${label.trim()}`;
+  const text = dom ? `${base} (project domain: ${dom})` : base;
+  return text.slice(0, 7000);
+}
+
+const STACK_DOMAIN_TOKENS = new Set([
+  "python", "typescript", "javascript", "js", "ts", "node", "nodejs", "node.js",
+  "fastapi", "flask", "django", "next", "nextjs", "next.js", "react", "vue",
+  "svelte", "angular", "express", "nestjs", "rails", "go", "golang", "rust",
+  "java", "kotlin", "swift", "php", "laravel", "spring",
+  "postgres", "postgresql", "sqlite", "mysql", "redis", "mongodb", "libsql",
+  "openai", "anthropic", "deepseek", "llm", "firebase", "supabase",
+  "aws", "gcp", "azure", "docker", "kubernetes", "k8s", "vercel", "cloudflare",
+  "tailwind", "tailwindcss", "drizzle", "prisma", "sqlalchemy", "graphql",
+  "rest", "api", "html", "css", "sass", "webpack", "vite", "esbuild",
+]);
+export function isStackToken(t: string): boolean { return STACK_DOMAIN_TOKENS.has(t.trim().toLowerCase()); }
+
+function firstClause(s: string): string {
+  const t = s.trim().replace(/\s+/g, " ");
+  const dot = t.indexOf(". ");
+  return (dot > 20 ? t.slice(0, dot) : t).slice(0, 160);
+}
+
+const FACET_DOMAIN_TERMS = Math.max(0, parseInt(process.env.REPLEN_FACET_DOMAIN_TERMS ?? "6", 10));
+export function projectDomainContext(input: {
+  purpose?: string | null;
+  keyCapabilities?: string[] | null;
+  tags?: string[] | null;
+}): string | null {
+  if (FACET_DOMAIN_TERMS === 0) return null;
+  const parts: string[] = [];
+  const purpose = input.purpose?.trim();
+  if (purpose) parts.push(firstClause(purpose));
+  const domainTags = (input.tags ?? [])
+    .map((t) => (typeof t === "string" ? t.trim() : ""))
+    .filter((t) => t.length > 0 && !isStackToken(t));
+  parts.push(...domainTags.slice(0, 10));
+  if (parts.length === 0) {
+    parts.push(...(input.keyCapabilities ?? []).map((k) => k?.trim()).filter((k): k is string => !!k).slice(0, 6));
+  }
+  if (parts.length === 0) return null;
+  const seen = new Set<string>();
+  const deduped = parts.filter((p) => { const k = p.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  return deduped.join("; ").slice(0, 280);
 }
 
 export function serialiseFacetEmbeddings(v: StoredFacetEmbeddings): string {
@@ -270,7 +314,7 @@ export function parseStoredFacetEmbeddings(raw: string | null | undefined): Face
   }
 }
 
-export const FACET_SCHEME_VERSION = "5";
+export const FACET_SCHEME_VERSION = "7";
 export function facetSetHash(labels: string[]): string {
   return sha256(`${FACET_SCHEME_VERSION}:${labels.map((l) => l.toLowerCase()).join("|")}`);
 }

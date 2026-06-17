@@ -139,7 +139,11 @@ export async function POST(req: Request) {
     ? body.report.trim().slice(0, MAX_REPORT_CHARS)
     : project.agentReport;
 
-  const { hash, inputs } = facetInputsFor({ capabilities: mergedSpecs, capabilityTags: merged, readmeMd: project.readmeMd, claudeMd: project.claudeMd, projectName: project.name ?? project.slug, projectSlug: project.slug });
+  let domainTags: string[] = [];
+  if (project.tags) {
+    try { const a = JSON.parse(project.tags); if (Array.isArray(a)) domainTags = a.filter((t): t is string => typeof t === "string"); } catch { }
+  }
+  const { hash, inputs } = facetInputsFor({ capabilities: mergedSpecs, capabilityTags: merged, keyCapabilities: summary?.keyCapabilities, readmeMd: project.readmeMd, claudeMd: project.claudeMd, projectName: project.name ?? project.slug, projectSlug: project.slug, purpose: summary?.purpose, domainTags });
   const facets = inputs.length > 0 ? await embedFacets(inputs) : [];
 
   await db.update(schema.projectProfiles).set({
