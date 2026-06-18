@@ -1,5 +1,5 @@
 import { db, schema } from "../db/client";
-import { eq } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import { embed, embedBatch, candidateEmbeddingText, cleanReadmeHead, serialiseEmbedding, facetEmbeddingText } from "../lib/embeddings";
 import { inferRepoShape } from "../fetchers/repo-shape";
 import { looksLikeHype } from "./derive-capabilities";
@@ -71,7 +71,7 @@ export async function refreshCatalogue(labels: string[]): Promise<{ searched: nu
     }
     if (hits.length > 0) {
       const cls = await classifyRepos(hits.map((h) => ({ fullName: h.fullName, description: h.description, topics: h.topics, stars: h.stars })));
-      const keep = hits.map((h, i) => ({ h, kind: cls[i].kind, modality: cls[i].modality })).filter((x) => x.kind === "unknown" || KEEP_KINDS.has(x.kind));
+      const keep = hits.map((h, i) => ({ h, kind: cls[i].kind, modality: cls[i].modality, summary: cls[i].summary })).filter((x) => x.kind === "unknown" || KEEP_KINDS.has(x.kind));
       if (keep.length > 0) {
         const readmeHeads: Array<string | null> = [];
         for (const { h } of keep) {
@@ -79,8 +79,8 @@ export async function refreshCatalogue(labels: string[]): Promise<{ searched: nu
             .from(schema.catalogueRepos).where(eq(schema.catalogueRepos.fullName, h.fullName)).get();
           readmeHeads.push(existing?.readmeHead ?? await fetchReadmeHead(h.fullName, ghToken));
         }
-        const vecs = await embedBatch(keep.map(({ h }, i) =>
-          candidateEmbeddingText({ title: h.fullName, description: h.description, topics: h.topics, repoShape: h.shape, primaryLanguage: h.language, readmeHead: readmeHeads[i] }),
+        const vecs = await embedBatch(keep.map(({ h, summary }, i) =>
+          candidateEmbeddingText({ title: h.fullName, description: h.description, topics: h.topics, repoShape: h.shape, primaryLanguage: h.language, readmeHead: readmeHeads[i], capabilitySummary: summary }),
         ));
         for (let i = 0; i < keep.length; i++) {
           await upsertRepo(keep[i].h, label, vecs[i]?.vector ?? null, keep[i].kind, keep[i].modality, readmeHeads[i]);
@@ -133,6 +133,80 @@ async function upsertRepo(h: RepoHit, label: string, vector: number[] | null, ki
       embedding: vector ? serialiseEmbedding(vector) : null,
       capabilities: JSON.stringify([label]), firstSeen: now, lastSeen: now, updatedAt: now,
     });
+  }
+}
+
+export async function promoteCandidatesToCatalogue(): Promise<{ promoted: number }> {
+  const K = Math.max(2, parseInt(process.env.REPLEN_CATALOGUE_MIN_USERS ?? "2", 10) || 2);
+  const CAP = Math.max(0, parseInt(process.env.REPLEN_CATALOGUE_PROMOTE_CAP ?? "40", 10) || 40);
+  const ghToken = readRunOrEnv("githubToken", "GITHUB_TOKEN");
+
+  const rows = await db
+    .select({ githubUrl: schema.candidates.githubUrl, userId: schema.candidates.userId })
+    .from(schema.candidates)
+    .where(isNotNull(schema.candidates.githubUrl));
+  const byRepo = new Map<string, Set<number>>();
+  for (const r of rows) {
+    const m = r.githubUrl?.toLowerCase().match(/github\.com\/([^/]+\/[^/#?]+)/);
+    if (!m || r.userId == null) continue;
+    const fn = m[1].replace(/\.git$/, "");
+    let s = byRepo.get(fn);
+    if (!s) { s = new Set(); byRepo.set(fn, s); }
+    s.add(r.userId);
+  }
+  const qualified = [...byRepo.entries()].filter(([, users]) => users.size >= K).map(([fn]) => fn);
+  if (qualified.length === 0) return { promoted: 0 };
+
+  const already = new Set(
+    (await db.select({ fullName: schema.catalogueRepos.fullName }).from(schema.catalogueRepos))
+      .map((r) => r.fullName.toLowerCase()),
+  );
+  const todo = qualified.filter((fn) => !already.has(fn)).slice(0, CAP);
+  let promoted = 0;
+  for (const fn of todo) {
+    const hit = await fetchRepoMeta(fn, ghToken);
+    if (!hit) continue;
+    const [cls] = await classifyRepos([{ fullName: hit.fullName, description: hit.description, topics: hit.topics, stars: hit.stars }]);
+    if (!cls || !(cls.kind === "unknown" || KEEP_KINDS.has(cls.kind))) continue;
+    const readmeHead = await fetchReadmeHead(fn, ghToken);
+    const vec = await embed(candidateEmbeddingText({
+      title: hit.fullName, description: hit.description, topics: hit.topics,
+      repoShape: hit.shape, primaryLanguage: hit.language, readmeHead, capabilitySummary: cls.summary,
+    }));
+    const label = (hit.topics.find((t) => t && t.length > 2) ?? hit.language ?? "discovered").toLowerCase();
+    await upsertRepo(hit, label, vec?.vector ?? null, cls.kind, cls.modality, readmeHead);
+    promoted++;
+  }
+  if (promoted > 0) console.log(`[catalogue] promoted ${promoted} k-anon candidate(s) (≥${K} users) into the catalogue`);
+  return { promoted };
+}
+
+async function fetchRepoMeta(fullName: string, token: string | undefined): Promise<RepoHit | null> {
+  const headers: Record<string, string> = {
+    accept: "application/vnd.github+json", "user-agent": "replen/catalogue", "x-github-api-version": "2022-11-28",
+  };
+  if (token) headers.authorization = `Bearer ${token}`;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10_000);
+    const res = await fetch(`https://api.github.com/repos/${fullName}`, { headers, signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const j = (await res.json()) as Record<string, unknown>;
+    const [owner, name] = fullName.split("/");
+    return {
+      fullName, owner: owner ?? "", name: name ?? "",
+      description: typeof j.description === "string" ? j.description : null,
+      url: typeof j.html_url === "string" ? j.html_url : `https://github.com/${fullName}`,
+      topics: Array.isArray(j.topics) ? (j.topics as unknown[]).filter((t): t is string => typeof t === "string") : [],
+      stars: typeof j.stargazers_count === "number" ? j.stargazers_count : null,
+      language: typeof j.language === "string" ? j.language : null,
+      shape: "unknown",
+      pushedAt: typeof j.pushed_at === "string" ? new Date(j.pushed_at) : null,
+      createdAt: typeof j.created_at === "string" ? new Date(j.created_at) : null,
+    };
+  } catch {
+    return null;
   }
 }
 

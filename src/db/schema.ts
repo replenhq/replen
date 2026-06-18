@@ -120,6 +120,8 @@ export const candidates = sqliteTable(
     embedding: text("embedding"),
     embeddingContentHash: text("embedding_content_hash"),
     embeddingGeneratedAt: integer("embedding_generated_at", { mode: "timestamp" }),
+    readmeHead: text("readme_head"),
+    modality: text("modality"),
   },
   (t) => ({
     uniqSourceItem: uniqueIndex("uniq_source_item_user").on(t.userId, t.source, t.sourceItemId),

@@ -16,7 +16,7 @@ import {
 import { facetInputsFor, embedFacets } from "../projects/facets";
 import { projectQualityIssues, qualityGateSummary } from "../projects/quality";
 import { buildUserGraph } from "../graph/build";
-import { refreshCatalogue } from "../catalogue/builder";
+import { refreshCatalogue, promoteCandidatesToCatalogue } from "../catalogue/builder";
 import { SEED_CAPABILITIES, isSeedCapability } from "../catalogue/seed-capabilities";
 import { createHash } from "node:crypto";
 function sha256Hex(text: string): string {
@@ -313,6 +313,10 @@ export async function runPipeline() {
     }
   });
   await Promise.all(workers);
+
+  await promoteCandidatesToCatalogue().catch((e) =>
+    console.warn(`[pipeline] candidate→catalogue promotion failed:`, e),
+  );
 }
 
 async function loadProjectsForUser(runId: number, userId: number, cfg: UserConfig): Promise<void> {

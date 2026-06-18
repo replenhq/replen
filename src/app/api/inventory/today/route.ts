@@ -24,6 +24,7 @@ import { loadOutcomePriors, priorBoost, sourcePrefix } from "@/lib/outcome-prior
 import { calibratedFloor } from "@/lib/calibration";
 import { loadRankHints, type RankHints } from "@/graph/coverage";
 import type { Modality, Provenance } from "@/projects/modality";
+import { modalitiesDisjoint, coerceModalities } from "@/projects/modality";
 
 function clipDesc(desc: string, max: number): string {
   const d = desc.trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
@@ -504,11 +505,15 @@ export async function GET(req: Request) {
         const cSim = cosineSimilarity(projectEmbedding, candEmbedding);
         if (Number.isFinite(cSim)) centroidCos = cSim;
 
+        let candModality: Modality[] = [];
+        try { candModality = coerceModalities(c.modality ? JSON.parse(c.modality) : []); } catch { }
+
         let bestFacetCos = -Infinity;
         let bestFacetLabel: string | null = null;
         let bestFacetProv: Provenance | null = null;
         for (const f of probeFacets) {
           if (suppressedMods && f.modality?.length && f.modality.some((m) => suppressedMods.has(m))) continue;
+          if (modalitiesDisjoint(f.modality, candModality)) continue;
           const fSim = cosineSimilarity(f.vec, candEmbedding);
           if (Number.isFinite(fSim) && fSim > bestFacetCos) {
             bestFacetCos = fSim;

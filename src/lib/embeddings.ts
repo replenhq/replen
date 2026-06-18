@@ -164,9 +164,11 @@ export function candidateEmbeddingText(input: {
   repoShape?: string | null;
   primaryLanguage?: string | null;
   readmeHead?: string | null;
+  capabilitySummary?: string | null;
 }): string {
   const parts: string[] = [];
   if (input.title) parts.push(input.title.trim());
+  if (input.capabilitySummary) parts.push(input.capabilitySummary.trim());
   if (input.description) parts.push(input.description.trim());
   if (input.topics && input.topics.length > 0) {
     parts.push(`Topics: ${input.topics.join(", ")}`);
