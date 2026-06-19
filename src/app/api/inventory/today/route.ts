@@ -5,6 +5,7 @@ import { authenticate, corsHeaders } from "../../mcp/_auth";
 import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
 import { cosineSimilarity, parseStoredEmbedding, parseStoredFacetEmbeddings, type FacetEmbedding } from "@/lib/embeddings";
+import { domainPriorPenalty } from "@/lib/domain-prior";
 import { catalogueMatches, adjacentMatches } from "@/catalogue/reader";
 import { deriveProductKey } from "@/projects/product-key";
 import { isGenericProbeFacetLabel, isNoiseFacetLabel } from "@/projects/doc-sections";
@@ -306,6 +307,9 @@ export async function GET(req: Request) {
   const projectEmbedding = scopedProject
     ? parseStoredEmbedding(scopedProject.embedding ?? null)
     : null;
+  const projectDomainAnchor = scopedProject
+    ? parseStoredEmbedding(scopedProject.domainAnchor ?? null)
+    : null;
 
   const projectFacets: FacetEmbedding[] = scopedProject
     ? parseStoredFacetEmbeddings(scopedProject.facetEmbeddings ?? null)
@@ -421,6 +425,9 @@ export async function GET(req: Request) {
   const normForCover = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const isCovered = (facet: string | null | undefined) => !!facet && coveredCaps.size > 0 && coveredCaps.has(normForCover(facet));
 
+  const DOMAIN_PRIOR_WEIGHT = Math.max(0, parseFloat(process.env.REPLEN_DOMAIN_PRIOR_WEIGHT ?? "0.5"));
+  const DOMAIN_PRIOR_FLOOR = Math.min(1, Math.max(0, parseFloat(process.env.REPLEN_DOMAIN_PRIOR_FLOOR ?? "0.30")));
+
   const FACET_CAL_PCTL = Math.min(0.99, Math.max(0.5, parseFloat(process.env.REPLEN_FACET_CAL_PCTL ?? "0.85")));
   const FACET_CAL_MARGIN = Math.max(0, parseFloat(process.env.REPLEN_FACET_CAL_MARGIN ?? "0.04"));
   const FACET_IDF_WEIGHT = Math.max(0, parseFloat(process.env.REPLEN_FACET_IDF_WEIGHT ?? "0.06"));
@@ -493,6 +500,7 @@ export async function GET(req: Request) {
 
     let cosine: number | null = null;
     let centroidCos: number | null = null;
+    let domainAnchorCos: number | null = null;
     let matchedFacet: string | null = null;
     let matchedProvenance: Provenance | null = null;
     let facetLeadsCentroid = false;
@@ -504,6 +512,7 @@ export async function GET(req: Request) {
       if (candEmbedding) {
         const cSim = cosineSimilarity(projectEmbedding, candEmbedding);
         if (Number.isFinite(cSim)) centroidCos = cSim;
+        if (projectDomainAnchor) { const aSim = cosineSimilarity(projectDomainAnchor, candEmbedding); if (Number.isFinite(aSim)) domainAnchorCos = aSim; }
 
         let candModality: Modality[] = [];
         try { candModality = coerceModalities(c.modality ? JSON.parse(c.modality) : []); } catch { }
@@ -593,6 +602,7 @@ export async function GET(req: Request) {
       if (goalLabels.has(nf)) { rank += GOAL_BOOST; reasons.push(`advances your goal: ${matchedFacet}`); }
       const base = facetBaseline.get(matchedFacet);
       if (base !== undefined) rank -= FACET_IDF_WEIGHT * base;
+      if (domainAnchorCos !== null) rank -= domainPriorPenalty(domainAnchorCos, DOMAIN_PRIOR_WEIGHT, DOMAIN_PRIOR_FLOOR);
     }
 
     filtered.push({

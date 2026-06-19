@@ -542,7 +542,7 @@ async function refreshStaleProjectEmbeddings(runId: number, userId: number): Pro
 
     const centroidStale = !(p.embeddingContentHash === contentHash && p.embedding);
     const facetsStale = storedFacetHash !== facetHash;
-    if (!centroidStale && !facetsStale) continue;
+    if (!centroidStale && !facetsStale && (p.domainAnchor || tags.length === 0)) continue;
 
     const set: Partial<typeof schema.projectProfiles.$inferInsert> = { updatedAt: new Date() };
 
@@ -552,6 +552,11 @@ async function refreshStaleProjectEmbeddings(runId: number, userId: number): Pro
       set.embedding = serialiseEmbedding(result.vector);
       set.embeddingContentHash = contentHash;
       set.embeddingGeneratedAt = result.generatedAt;
+    }
+
+    if ((centroidStale || !p.domainAnchor) && tags.length > 0) {
+      const a = await embed(tags.join(" "));
+      if (a) set.domainAnchor = serialiseEmbedding(a.vector);
     }
 
     if (facetsStale) {
@@ -565,7 +570,7 @@ async function refreshStaleProjectEmbeddings(runId: number, userId: number): Pro
       }
     }
 
-    if (set.embedding === undefined && set.facetEmbeddings === undefined) continue;
+    if (set.embedding === undefined && set.facetEmbeddings === undefined && set.domainAnchor === undefined) continue;
 
     await db
       .update(schema.projectProfiles)
