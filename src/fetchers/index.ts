@@ -8,7 +8,7 @@ import { sql, eq, isNull, and, gte } from "drizzle-orm";
 import { hnFetcher } from "./hn";
 import { redditFetcher } from "./reddit";
 import { ghTrendingFetcher } from "./gh-trending";
-import { ossinsightTrendingFetcher } from "./ossinsight-trending";
+import { curatedFetcher } from "./curated";
 import { ghSearchFetcher } from "./gh-search";
 import { ghSearchRecentFetcher } from "./gh-search-recent";
 import { ghTargetedSearchFetcher } from "./gh-targeted-search";
@@ -16,7 +16,6 @@ import { stackWatchFetcher } from "./stack-watch";
 import { specWatchFetcher } from "./spec-watch";
 import { healthWatchFetcher } from "./health-watch";
 import { securityWatchFetcher } from "./security-watch";
-import { historicalSearchFetcher } from "./historical-search";
 import { threadsFetcher } from "./threads";
 import { tiktokFetcher } from "./tiktok";
 import type { Fetcher } from "./types";
@@ -38,13 +37,12 @@ function withFetcherTimeout<T>(p: Promise<T>, fallback: T, label: string): Promi
 }
 
 const DISCOVERED_FETCHERS: Fetcher[] = [
+  curatedFetcher,
   hnFetcher,
   redditFetcher,
   ghTrendingFetcher,
-  ossinsightTrendingFetcher,
   ghSearchFetcher,
   ghSearchRecentFetcher,
-  historicalSearchFetcher,
   threadsFetcher,
   tiktokFetcher,
 ];
