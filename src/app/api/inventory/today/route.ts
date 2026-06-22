@@ -6,6 +6,7 @@ import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
 import { cosineSimilarity, parseStoredEmbedding, parseStoredFacetEmbeddings, type FacetEmbedding } from "@/lib/embeddings";
 import { domainPriorPenalty } from "@/lib/domain-prior";
+import { isSolid, coveredByDeps, normOwnedDep } from "@/lib/solid-match";
 import { catalogueMatches, adjacentMatches } from "@/catalogue/reader";
 import { deriveProductKey } from "@/projects/product-key";
 import { isGenericProbeFacetLabel, isNoiseFacetLabel } from "@/projects/doc-sections";
@@ -683,6 +684,7 @@ export async function GET(req: Request) {
     projectMatch: string | null;
     priorContext?: string | null;
     alternatives?: Alternative[];
+    solid?: boolean;
   };
 
   const entryRank = new Map<OutEntry, number>();
@@ -1065,9 +1067,36 @@ export async function GET(req: Request) {
   }
 
   let displayText: string | null = null;
-  const headlineTop = candidatesOut[0];
+  const HONEST_COUNT = (process.env.REPLEN_HONEST_COUNT ?? "1") !== "0";
+  const ownedForCover = new Set([...productDeps].map(normOwnedDep));
+  const solidOf = (e: OutEntry): boolean => {
+    const cv = vecByRepo.get(e.repo.toLowerCase());
+    const repoName = e.repo.includes("/") ? e.repo.slice(e.repo.indexOf("/") + 1) : e.repo;
+    return isSolid({
+      centroidCos: projectEmbedding && cv ? cosineSimilarity(projectEmbedding, cv) : null,
+      anchorCos: projectDomainAnchor && cv ? cosineSimilarity(projectDomainAnchor, cv) : null,
+      matchedFacet: e.matchedFacet,
+      repoShape: e.repoShape,
+      source: e.source,
+      depMatch: e.dependencyMatch,
+      covered: coveredEntries.has(e) || isCovered(e.matchedFacet),
+      coveredByDeps: coveredByDeps(repoName, ownedForCover),
+    });
+  };
+  const solidEntries = HONEST_COUNT && scopedProject ? candidatesOut.filter(solidOf) : candidatesOut;
+  if (HONEST_COUNT && scopedProject) { const solidSet = new Set(solidEntries); for (const e of candidatesOut) e.solid = solidSet.has(e); }
+  const solidCount = solidEntries.length;
+  const glanceTail = HONEST_COUNT && candidatesOut.length > solidCount ? ` (plus ${candidatesOut.length - solidCount} more worth a glance)` : "";
+  const countPhrase = HONEST_COUNT
+    ? `${solidCount} solid Replen match${solidCount === 1 ? "" : "es"}${glanceTail}`
+    : `${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"}`;
+  const exploreEntry = HONEST_COUNT && scopedProject && solidCount === 0
+    ? candidatesOut.find((e) => !solidOf(e) && e.matchedFacet != null && e.source !== "catalogue-adjacent" && !coveredEntries.has(e) && (e.repoShape == null || e.repoShape === "library"))
+    : undefined;
+
+  const headlineTop = (HONEST_COUNT && scopedProject ? solidEntries[0] : candidatesOut[0]) ?? candidatesOut[0];
   const facetHeadlineBar = projectFloor + (headlineTop?.matchedProvenance === "grounded" ? HEADLINE_MARGIN / 2 : HEADLINE_MARGIN);
-  const headlineWorthy = !!(headlineTop && scopedProject && (
+  const baseHeadlineWorthy = !!(headlineTop && scopedProject && (
     headlineTop.dependencyMatch === true ||
     headlineTop.source === "re-checked" ||
     (headlineTop.source !== "catalogue-adjacent" && (
@@ -1076,8 +1105,9 @@ export async function GET(req: Request) {
         : (headlineTop.cosine ?? 0) >= projectFloor + 2 * HEADLINE_MARGIN
     ))
   ));
+  const headlineWorthy = HONEST_COUNT && scopedProject ? (solidCount >= 1 && baseHeadlineWorthy) : baseHeadlineWorthy;
   if (headlineWorthy) {
-    const top = candidatesOut[0];
+    const top = headlineTop;
     if (top.dependencyMatch) {
       const lead = top.source.startsWith("spec-watch:")
         ? `a standard your code implements just changed — ${top.title}`
@@ -1089,7 +1119,7 @@ export async function GET(req: Request) {
       const altNote = top.alternatives?.length
         ? ` Maintained alternatives exist (${top.alternatives.slice(0, 2).map((a) => `\`${a.fullName}\``).join(", ")}).`
         : "";
-      displayText = `By the way — ${lead}.${altNote} ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
+      displayText = `By the way — ${lead}.${altNote} ${countPhrase} queued for this repo — want me to triage them?`;
     } else if (top.source === "catalogue-adjacent") {
       const topDesc = top.description ? ` — ${clipDesc(top.description, 70)}` : "";
       displayText = `By the way — \`${top.repo}\` could add ${top.matchedFacet} to this project (adjacent to what you already do)${topDesc}. ${candidatesOut.length} Replen suggestion${candidatesOut.length === 1 ? "" : "s"} for this repo — want me to take a look?`;
@@ -1098,12 +1128,15 @@ export async function GET(req: Request) {
     } else if (top.matchedFacet) {
       const topDesc = top.description ? ` — ${clipDesc(top.description, 70)}` : "";
       const forWhat = top.matchedRepo ? `your \`${top.matchedRepo}\` repo's ${top.matchedFacet}` : `your ${top.matchedFacet}`;
-      displayText = `By the way — \`${top.repo}\` could help with ${forWhat}${topDesc}. ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo — want me to triage them?`;
+      displayText = `By the way — \`${top.repo}\` could help with ${forWhat}${topDesc}. ${countPhrase} queued for this repo — want me to triage them?`;
     } else {
       const simStr = typeof top.cosine === "number" ? ` (~${Math.round(top.cosine * 100)}% match)` : "";
       const topDesc = top.description ? ` — ${clipDesc(top.description, 80)}` : "";
-      displayText = `By the way — ${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"} queued for this repo. Top: \`${top.repo}\`${simStr}${topDesc}. Want me to triage them?`;
+      displayText = `By the way — ${countPhrase} queued for this repo. Top: \`${top.repo}\`${simStr}${topDesc}. Want me to triage them?`;
     }
+  } else if (exploreEntry) {
+    const d = exploreEntry.description ? ` — ${clipDesc(exploreEntry.description, 70)}` : "";
+    displayText = `By the way — \`${exploreEntry.repo}\` is a lateral worth a glance for your ${exploreEntry.matchedFacet}${d}. It's outside this project's usual domain, so likely a port or cherry-pick rather than a drop-in — want me to take a look?`;
   }
 
   if (candidatesOut.length > 0 && scopedProject) {
