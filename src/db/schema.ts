@@ -122,6 +122,8 @@ export const candidates = sqliteTable(
     embeddingGeneratedAt: integer("embedding_generated_at", { mode: "timestamp" }),
     readmeHead: text("readme_head"),
     modality: text("modality"),
+    capabilitySummary: text("capability_summary"),
+    classifierKind: text("classifier_kind"),
   },
   (t) => ({
     uniqSourceItem: uniqueIndex("uniq_source_item_user").on(t.userId, t.source, t.sourceItemId),
