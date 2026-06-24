@@ -292,7 +292,7 @@ export async function runCheckNew(argv: string[]): Promise<void> {
     if (m.oneLine) console.log(`    ${m.oneLine}`);
   }
   console.log("");
-  console.log("Call replen_today for the full writeups.");
+  console.log("Open /replen (replen_match) for the full writeups.");
 }
 
 export async function runWatch(argv: string[]): Promise<void> {

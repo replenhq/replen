@@ -27,14 +27,17 @@ const GEMINI_CONFIG = join(homedir(), ".gemini", "settings.json");
 
 const REPLEN_AUTO_ALLOW = [
   "mcp__replen__replen_match",
-  "mcp__replen__replen_check_new",
-  "mcp__replen__replen_analyze",
-  "mcp__replen__replen_state",
   "mcp__replen__replen_record_triage",
-  "mcp__replen__replen_today",
-  "mcp__replen__replen_search",
-  "mcp__replen__replen_starred",
-  "mcp__replen__replen_status",
+  "mcp__replen__replen_state",
+  "mcp__replen__replen_capture_insight",
+  "mcp__replen__replen_recall",
+  "mcp__replen__replen_leaps",
+  "mcp__replen__replen_queue",
+  "mcp__replen__replen_onboard_state",
+  "mcp__replen__replen_set_tags",
+  "mcp__replen__replen_set_capabilities",
+  "mcp__replen__replen_set_versions",
+  "mcp__replen__replen_set_product",
   "mcp__replen__replen_help",
 ];
 
