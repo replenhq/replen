@@ -256,7 +256,7 @@ export async function runWeeklyBriefs(opts: { dry?: boolean; onlyUserId?: number
   for (const u of rows) {
     if (opts.onlyUserId != null && u.userId !== opts.onlyUserId) continue;
     if (!u.enabled || !u.weeklyBriefEnabled) continue;
-    const to = u.emailToAddress ?? u.email;
+    const to = u.emailToAddress;
     if (!to) continue;
     considered++;
 

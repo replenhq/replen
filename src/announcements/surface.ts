@@ -6,6 +6,8 @@ import { loadUserVersions } from "./deadlines";
 const SURFACE_WINDOW_DAYS = Math.max(1, parseInt(process.env.REPLEN_ANNOUNCE_SURFACE_DAYS ?? "10", 10) || 10);
 
 const AGGREGATOR_CATEGORY = /aggregator|security news|security research|exploit intelligence|breach/i;
+const ROUNDUP_TITLE = /weekly recap|week in review|this week in|round-?up|newsletter|in brief|top \d+|digest|recap:|bulletin|wrap-?up|what'?s new this week/i;
+const stripEmoji = (s: string) => s.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2190}-\u{21FF}\u{FE0F}\u{200D}\u{20E3}]/gu, "");
 const TITLE_MATCH_BLOCKLIST = new Set([
   "next", "make", "with", "this", "that", "from", "your", "into", "over", "after",
   "data", "cloud", "security", "critical", "update", "release", "major", "flaw",
@@ -49,6 +51,7 @@ export async function announcementPs(userId: number, userTokens: Set<string>): P
   const eligible = events
     .filter((e) => !seen.has(e.id))
     .filter((e) => e.willBreakApp || e.securityIssue || e.billIncrease || e.upgradeNeeded)
+    .filter((e) => !ROUNDUP_TITLE.test(e.title))
     .filter((e) => {
       if (AGGREGATOR_CATEGORY.test(e.category ?? "")) {
         if (SEVERITY_ORDER[e.severity as Severity] < SEVERITY_ORDER.High) return false;
@@ -68,7 +71,7 @@ export async function announcementPs(userId: number, userTokens: Set<string>): P
   const severity = (e.severity as Severity) ?? "Medium";
   const critical = severity === "Critical";
   const label = EVENT_LABELS[e.eventType] ?? "announcement";
-  const title = e.title.replace(/\s+/g, " ").trim().slice(0, 120);
+  const title = stripEmoji(e.title).replace(/\s+/g, " ").trim().slice(0, 120);
   let inRepos = "";
   try {
     const versions = await loadUserVersions(userId);
@@ -78,9 +81,11 @@ export async function announcementPs(userId: number, userTokens: Set<string>): P
   } catch { }
   let line: string;
   if (AGGREGATOR_CATEGORY.test(e.category ?? "")) {
-    line = critical
-      ? `Heads up — ${label}: "${title}". This touches your stack${inRepos} — worth checking now.`
-      : `${label} in the news: "${title}" — touches your stack${inRepos}, worth a look.`;
+    line = inRepos
+      ? (critical
+          ? `Heads up — ${label}: "${title}". This touches your stack${inRepos} — worth checking now.`
+          : `${label} in the news: "${title}" — touches your stack${inRepos}, worth a look.`)
+      : `${label} in security news: "${title}" — might be worth a glance.`;
   } else {
     const name = e.product.toLowerCase().includes(e.vendor.toLowerCase().split(" ")[0]) || e.product === e.vendor
       ? e.product

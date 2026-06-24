@@ -32,7 +32,9 @@ export async function clientUpgradeNudge(clientHeader: string | null): Promise<s
   if (!latest) return "";
   const cur = clientHeader?.match(/(\d+\.\d+\.\d+)/)?.[1] ?? null;
   if (!cur) return "";
-  if (!semverLt(cur, latest)) return "";
+  const cv = cur.split(".").map((n) => parseInt(n, 10) || 0);
+  const lv = latest.split(".").map((n) => parseInt(n, 10) || 0);
+  if (cv[0] > lv[0] || (cv[0] === lv[0] && (cv[1] ?? 0) >= (lv[1] ?? 0))) return "";
   return "_Heads up, a newer Replen is available (this is how you get new features like Leaps and Recall). Run `npx -y @replen/mcp@latest` and restart your session to update — it clears the stale npx cache._";
 }
 
