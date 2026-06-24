@@ -55,6 +55,9 @@ export const userSettings = sqliteTable(
     filterMode: text("filter_mode").notNull().default("tags"),
     subscriptionTier: text("subscription_tier").notNull().default("skill"),
     weeklyBriefEnabled: integer("weekly_brief_enabled", { mode: "boolean" }).notNull().default(true),
+    digestEnabled: integer("digest_enabled", { mode: "boolean" }).notNull().default(true),
+    securityAlertsEnabled: integer("security_alerts_enabled", { mode: "boolean" }).notNull().default(true),
+    briefFrequency: text("brief_frequency").notNull().default("weekly"),
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
   (t) => ({

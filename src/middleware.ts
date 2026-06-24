@@ -100,7 +100,8 @@ export async function middleware(request: NextRequest) {
     request.nextUrl.pathname.startsWith("/api/projects/") ||
     request.nextUrl.pathname.startsWith("/api/graph/") ||
     request.nextUrl.pathname === "/api/queue" ||
-    request.nextUrl.pathname.startsWith("/api/queue/")
+    request.nextUrl.pathname.startsWith("/api/queue/") ||
+    request.nextUrl.pathname.startsWith("/api/email/unsubscribe")
   ) {
     return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
   }

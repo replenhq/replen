@@ -11,7 +11,7 @@ const schedule = process.env.DIGEST_CRON ?? "0 6 * * *";
 const agingSchedule = process.env.DIGEST_AGING_CRON ?? "30 3 * * *";
 const pricingSchedule = process.env.REPLEN_PRICING_CRON ?? "15 4 * * *";
 const announceSchedule = process.env.REPLEN_ANNOUNCE_CRON ?? "0 5 * * *";
-const briefSchedule = process.env.REPLEN_BRIEF_CRON ?? "0 7 * * 1";
+const briefSchedule = process.env.REPLEN_BRIEF_CRON ?? "0 7 * * 1,4";
 
 console.log(`[cron] scheduled: pipeline=${schedule}  aging=${agingSchedule}  pricing=${pricingSchedule}  announce=${announceSchedule}  brief=${briefSchedule}`);
 

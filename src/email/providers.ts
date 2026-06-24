@@ -6,6 +6,7 @@ export type EmailMessage = {
   subject: string;
   html: string;
   text: string;
+  headers?: Record<string, string>;
 };
 
 export interface EmailProvider {
@@ -56,6 +57,7 @@ class ResendProvider implements EmailProvider {
           subject: msg.subject,
           html: msg.html,
           text: msg.text,
+          ...(msg.headers ? { headers: msg.headers } : {}),
         }),
       });
       if (!res.ok) {
