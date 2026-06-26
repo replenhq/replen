@@ -143,12 +143,15 @@ export async function runInit(): Promise<void> {
   });
   console.log(`  ✓ Saved auth to ${configPath()}`);
 
-  await setupMcp(exchange.token, exchange.base);
+  const { chooseRepoScope } = await import("./select-repos.js");
+  const { onlyRepos } = await chooseRepoScope();
+
+  await setupMcp(exchange.token, exchange.base, { onlyRepos });
 
   console.log("");
   console.log("  Scanning your local repos for projects…");
   const { syncDiscoveredProjects } = await import("./sync-projects.js");
-  await syncDiscoveredProjects({ token: exchange.token, base: exchange.base });
+  await syncDiscoveredProjects({ token: exchange.token, base: exchange.base, onlyRepos });
 
   const { runFirstIngest } = await import("./first-ingest.js");
   await runFirstIngest({ token: exchange.token, base: exchange.base, savedAt: "" });

@@ -23,18 +23,25 @@ type SyncOptions = {
   token: string;
   base: string;
   explicitRoots?: string[];
+  onlyRepos?: string[];
 };
 
 export async function syncDiscoveredProjects({
   token,
   base,
   explicitRoots = [],
+  onlyRepos,
 }: SyncOptions): Promise<{
   discovered: number;
   created: number;
   updated: number;
 }> {
   const { result, source, prompted } = await resolveAndWalk(explicitRoots);
+
+  if (onlyRepos !== undefined) {
+    const allow = new Set(onlyRepos);
+    result.projects = result.projects.filter((p) => allow.has(p.localPath));
+  }
 
   reportDiscovery(result, source);
 

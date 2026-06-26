@@ -41,7 +41,11 @@ const REPLEN_AUTO_ALLOW = [
   "mcp__replen__replen_help",
 ];
 
-export async function setupMcp(token: string, base: string): Promise<void> {
+export async function setupMcp(
+  token: string,
+  base: string,
+  opts: { onlyRepos?: string[] } = {},
+): Promise<void> {
   console.log(`  Wiring replen MCP into agent configs…`);
 
   MCP_PKG = await resolveMcpPkg();
@@ -64,7 +68,7 @@ export async function setupMcp(token: string, base: string): Promise<void> {
 
   console.log("");
   const { injectInstructions, summariseOutcome } = await import("./inject-instruction.js");
-  const outcome = await injectInstructions();
+  const outcome = await injectInstructions({ onlyRepos: opts.onlyRepos });
   const summary = summariseOutcome(outcome);
   if (summary) console.log(summary);
 

@@ -77,10 +77,15 @@ export type InjectOutcome = {
   declined: boolean;
 };
 
-async function discoverRepos(explicitRoots: string[]): Promise<string[]> {
+async function discoverRepos(explicitRoots: string[], onlyRepos?: string[]): Promise<string[]> {
   const { previewDiscovery } = await import("./sync-projects.js");
   const result = await previewDiscovery(explicitRoots);
-  return result.projects.map((p) => p.localPath);
+  let paths = result.projects.map((p) => p.localPath);
+  if (onlyRepos !== undefined) {
+    const allow = new Set(onlyRepos);
+    paths = paths.filter((p) => allow.has(p));
+  }
+  return paths;
 }
 
 type FileAction = "created" | "appended" | "alreadyCurrent" | "versionUpdated";
@@ -196,8 +201,8 @@ async function promptYes(question: string): Promise<boolean> {
   });
 }
 
-export async function injectInstructions(opts: { yes?: boolean; explicitRoots?: string[] } = {}): Promise<InjectOutcome> {
-  const repos = await discoverRepos(opts.explicitRoots ?? []);
+export async function injectInstructions(opts: { yes?: boolean; explicitRoots?: string[]; onlyRepos?: string[] } = {}): Promise<InjectOutcome> {
+  const repos = await discoverRepos(opts.explicitRoots ?? [], opts.onlyRepos);
   const outcome: InjectOutcome = {
     scanned: repos.length,
     created: 0,
