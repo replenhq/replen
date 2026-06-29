@@ -18,6 +18,8 @@ export async function POST(req: Request) {
     .get();
   if (!row) return NextResponse.json({ ok: false, error: "invalid token" }, { status: 401 });
   if (row.status !== "active") return NextResponse.json({ ok: false, error: "account inactive" }, { status: 403 });
+  const expiresAt = row.settings.ingestTokenExpiresAt;
+  if (expiresAt && +expiresAt < Date.now()) return NextResponse.json({ ok: false, error: "token expired" }, { status: 401 });
   const settings = row.settings;
 
   const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
@@ -63,6 +65,9 @@ export async function POST(req: Request) {
   }
   const url = (body.url ?? "").trim();
   if (!url) return NextResponse.json({ ok: false, error: "url required" }, { status: 400 });
+  if (url.length > 2048) return NextResponse.json({ ok: false, error: "url too long" }, { status: 400 });
+  const title = typeof body.title === "string" ? body.title.slice(0, 200) : null;
+  const note = typeof body.note === "string" ? body.note.slice(0, 1000) : null;
 
   const m = url.match(/github\.com\/([\w.-]+)\/([\w.-]+)/i);
   const githubUrl = m ? `https://github.com/${m[1]}/${m[2].replace(/\.git$/, "")}` : null;
@@ -83,10 +88,10 @@ export async function POST(req: Request) {
       userId: settings.userId,
       source: "manual",
       sourceItemId,
-      title: body.title ?? null,
+      title,
       url,
       githubUrl,
-      author: body.note ?? null,
+      author: note,
       score: 100,
       postedAt: new Date(),
       fetchedAt: new Date(),

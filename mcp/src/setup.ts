@@ -82,7 +82,8 @@ After running this, restart Claude Code. The "${args.name}" MCP server will be a
   if (existsSync(args.configPath)) {
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
     const backup = `${args.configPath}.bak.${ts}`;
-    writeFileSync(backup, readFileSync(args.configPath));
+    writeFileSync(backup, readFileSync(args.configPath), { mode: 0o600 });
+    try { chmodSync(backup, 0o600); } catch { }
     console.error(`  backup:  ${backup}`);
   }
 

@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, realpathSync } from "node:fs";
 import { resolve, relative, extname } from "node:path";
 import { createHash } from "node:crypto";
 import { DEFAULT_CODE_EXTENSIONS } from "../lib/repo-index/walker";
@@ -9,7 +9,10 @@ import type { CapabilitySpec, Modality } from "./modality";
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 const MAX_FILE_BYTES = 1_000_000;
-const SECURITY_DENY = [".env", ".pem", ".key", ".p12", ".pfx", ".asc", "credentials", "secrets/", "id_rsa", "id_ed25519"];
+const SECURITY_DENY = [
+  ".env", ".pem", ".key", ".p12", ".pfx", ".asc", ".crt", ".pgpass", ".netrc",
+  "credentials", "secrets", "secret", "id_rsa", "id_ed25519",
+];
 const MAX_CODE_FACETS = Math.max(0, parseInt(process.env.REPLEN_IMMERSION_MAX_FACETS ?? "60", 10) || 60);
 const MAX_CHUNKS_PER_FILE = Math.max(1, parseInt(process.env.REPLEN_IMMERSION_MAX_CHUNKS_PER_FILE ?? "6", 10) || 6);
 
@@ -38,8 +41,8 @@ export function parentCapabilityLabel(label: string): string {
 }
 
 function isDenied(rel: string): boolean {
-  const low = rel.toLowerCase();
-  return SECURITY_DENY.some((d) => low.includes(d));
+  const segs = rel.toLowerCase().split(/[/\\]/);
+  return segs.some((s) => SECURITY_DENY.some((d) => s.includes(d)));
 }
 
 function safeResolve(root: string, p: string): string | null {
@@ -47,7 +50,14 @@ function safeResolve(root: string, p: string): string | null {
   if (!cleaned) return null;
   const abs = resolve(root, cleaned);
   if (abs !== root && !abs.startsWith(root + "/")) return null;
-  return abs;
+  try {
+    const real = realpathSync(abs);
+    const realRoot = realpathSync(root);
+    if (real !== realRoot && !real.startsWith(realRoot + "/")) return null;
+    return abs;
+  } catch {
+    return null;
+  }
 }
 
 export type CodeFacetResult = {
