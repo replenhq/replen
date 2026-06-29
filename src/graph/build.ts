@@ -16,6 +16,14 @@ const ADJ_LO = Math.max(0, parseFloat(process.env.REPLEN_GRAPH_ADJ_LO ?? "0.50")
 const ADJ_HI = Math.min(1, parseFloat(process.env.REPLEN_GRAPH_ADJ_HI ?? "0.88"));
 const ADJ_MAX_NEIGHBOURS = Math.max(1, parseInt(process.env.REPLEN_GRAPH_ADJ_MAX ?? "6", 10) || 6);
 const RELATES_MIN = Math.max(0, parseFloat(process.env.REPLEN_GRAPH_RELATES_MIN ?? "0.55"));
+const VAULT_MERGE_MIN = Math.min(1, Math.max(0.6, parseFloat(process.env.REPLEN_GRAPH_VAULT_MERGE_MIN ?? "0.80")));
+
+function looksLikeCodeUnit(s: string): boolean {
+  const t = s.trim();
+  if (!t) return true;
+  if (t.includes("/") || t.includes("\\") || t.includes("::") || t.includes("#")) return true;
+  return /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|c|cc|cpp|cxx|h|hpp|cs|php|kt|kts|swift|scala|sql|sh|vue|svelte|json|ya?ml|toml)$/i.test(t);
+}
 
 type NodeDraft = { kind: string; nodeKey: string; label: string; data: Record<string, unknown> };
 type EdgeDraft = { kind: string; srcKey: string; dstKey: string; weight: number | null; data: Record<string, unknown> };
@@ -109,6 +117,47 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
     for (const slug of members) edges.push({ kind: "MEMBER_OF", srcKey: nk("project", slug), dstKey: nk("product", productKey), weight: null, data: {} });
   }
 
+  type VaultConceptAgg = { title: string; groundsTags: Set<string>; links: Map<string, string | undefined>; projects: Set<string> };
+  const vaultConcepts = new Map<string, VaultConceptAgg>();
+  const vaultMergeHint = new Set<string>();
+  for (const p of projects) {
+    if (!p.summaryJson) continue;
+    let vc: unknown;
+    try { vc = (JSON.parse(p.summaryJson) as { vaultConcepts?: unknown }).vaultConcepts; } catch { continue; }
+    if (!Array.isArray(vc)) continue;
+    for (const c of vc) {
+      if (!c || typeof c !== "object") continue;
+      const cc = c as { title?: unknown; grounds?: unknown; links?: unknown };
+      if (typeof cc.title !== "string") continue;
+      const title = cc.title.trim();
+      const tkey = norm(title);
+      if (!tkey || looksLikeCodeUnit(title)) continue;
+      const agg = vaultConcepts.get(tkey) ?? { title, groundsTags: new Set<string>(), links: new Map<string, string | undefined>(), projects: new Set<string>() };
+      agg.projects.add(p.slug);
+      if (Array.isArray(cc.grounds)) for (const g of cc.grounds) { if (typeof g === "string" && norm(g)) agg.groundsTags.add(norm(g)); }
+      if (Array.isArray(cc.links)) for (const l of cc.links) {
+        if (!l || typeof l !== "object") continue;
+        const ll = l as { to?: unknown; rel?: unknown };
+        if (typeof ll.to !== "string" || looksLikeCodeUnit(ll.to)) continue;
+        const toKey = norm(ll.to);
+        if (!toKey) continue;
+        if (!agg.links.has(toKey)) agg.links.set(toKey, typeof ll.rel === "string" ? ll.rel : undefined);
+      }
+      vaultConcepts.set(tkey, agg);
+    }
+  }
+  for (const agg of vaultConcepts.values()) {
+    for (const [toKey, rel] of agg.links) {
+      if (rel !== "same-as") continue;
+      const other = vaultConcepts.get(toKey);
+      if (!other) continue;
+      for (const a of agg.groundsTags) for (const b of other.groundsTags) {
+        if (a === b) continue;
+        vaultMergeHint.add(a < b ? `${a}|${b}` : `${b}|${a}`);
+      }
+    }
+  }
+
   const MERGE_MIN = Math.min(1, Math.max(0.85, parseFloat(process.env.REPLEN_GRAPH_MERGE_MIN ?? "0.92")));
   const MERGE_LEX_MIN = Math.min(1, Math.max(0.7, parseFloat(process.env.REPLEN_GRAPH_MERGE_LEX_MIN ?? "0.78")));
   const labelsSimilar = (a: string, b: string): boolean => {
@@ -137,7 +186,10 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
       for (let j = i + 1; j < keys.length; j++) {
         const cos = cosineSimilarity(centroid.get(keys[i])!, centroid.get(keys[j])!);
         if (!Number.isFinite(cos)) continue;
-        const isDup = cos >= MERGE_MIN || (cos >= MERGE_LEX_MIN && labelsSimilar(keys[i], keys[j]));
+        const vaultPair = keys[i] < keys[j] ? `${keys[i]}|${keys[j]}` : `${keys[j]}|${keys[i]}`;
+        const isDup = cos >= MERGE_MIN
+          || (cos >= MERGE_LEX_MIN && labelsSimilar(keys[i], keys[j]))
+          || (cos >= VAULT_MERGE_MIN && vaultMergeHint.has(vaultPair));
         if (isDup) {
           const ri = find(keys[i]); const rj = find(keys[j]);
           if (ri !== rj) parent.set(rj, ri);
@@ -194,6 +246,36 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
   for (const [key, aliases] of capAliases) {
     const n = nodes.get(nk("capability", key));
     if (n) n.data.aliases = aliases;
+  }
+
+  {
+    const conceptGroundCaps = new Map<string, Set<string>>();
+    for (const [tkey, agg] of vaultConcepts) {
+      const caps = new Set<string>();
+      for (const t of agg.groundsTags) {
+        const canon = capCanon.get(t) ?? t;
+        if (nodes.has(nk("capability", canon))) caps.add(canon);
+      }
+      if (caps.size === 0) continue;
+      addNode({ kind: "concept", nodeKey: tkey, label: agg.title, data: { title: agg.title, projects: [...agg.projects] } });
+      conceptGroundCaps.set(tkey, caps);
+    }
+    for (const [tkey, caps] of conceptGroundCaps) {
+      for (const canon of caps) {
+        edges.push({ kind: "GROUNDS", srcKey: nk("concept", tkey), dstKey: nk("capability", canon), weight: null, data: {} });
+      }
+    }
+    const seenLink = new Set<string>();
+    for (const [tkey, agg] of vaultConcepts) {
+      if (!conceptGroundCaps.has(tkey)) continue;
+      for (const [toKey, rel] of agg.links) {
+        if (toKey === tkey || !conceptGroundCaps.has(toKey)) continue;
+        const pair = tkey < toKey ? `${tkey}|${toKey}` : `${toKey}|${tkey}`;
+        if (seenLink.has(pair)) continue;
+        seenLink.add(pair);
+        edges.push({ kind: "VAULT_LINK", srcKey: nk("concept", tkey), dstKey: nk("concept", toKey), weight: null, data: rel ? { rel } : {} });
+      }
+    }
   }
 
   const capKeys = [...capVec.keys()];
@@ -489,6 +571,9 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
     g: goalRows.map((g) => [g.id, g.label, g.projectSlug]).sort(),
     d: [...domainProjects].filter(([, s]) => s.size >= 2).map(([tag, s]) => [tag, s.size]).sort(),
     i: insights.map((x) => [x.id, x.kind, x.appliesToProjectId, x.viaCandidateRepoId]).sort(),
+    vc: [...vaultConcepts.values()]
+      .map((a) => [norm(a.title), [...a.groundsTags].sort().join(","), [...a.links.entries()].map(([to, rel]) => `${to}:${rel ?? ""}`).sort().join(";")])
+      .sort(),
   });
   const hash = sha256(hashInput);
 

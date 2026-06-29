@@ -16,9 +16,11 @@ const CROSS_USER_BONUS = Math.max(0, parseFloat(process.env.REPLEN_LEAP_XUSER_BO
 const CROSS_USER_K = Math.max(2, parseInt(process.env.REPLEN_LEAP_XUSER_K ?? "3", 10) || 3);
 const XUSER_SIM_MIN = Math.max(0, parseFloat(process.env.REPLEN_LEAP_XUSER_SIM ?? "0.55"));
 const PROVENANCE_W: Record<string, number> = { grounded: 1.0, extracted: 0.9, inferred: 0.75, ambiguous: 0.4 };
+const LEAP_VAULT_W = Math.max(0, parseFloat(process.env.REPLEN_LEAP_VAULT_W ?? "0.7"));
+const LEAP_VAULT_PER_PROJECT = Math.max(1, parseInt(process.env.REPLEN_LEAP_VAULT_CAP ?? "2", 10) || 2);
 
 export type Leap = {
-  kind: "cross-project" | "adjacency" | "cross-user";
+  kind: "cross-project" | "adjacency" | "cross-user" | "vault";
   forProject: string;
   capability: string;
   candidate: string | null;
@@ -78,6 +80,18 @@ export async function computeLeaps(userId: number, opts: { scopeProject?: string
     const cand = candNodeById.get(e.dstId);
     if (cand) evaluatedFullNames.add(norm(String(cand.data.fullName ?? cand.label)));
     if (verdict === "adopt" || verdict === "port") { const a = projAdopted.get(e.srcId) ?? []; a.push({ cand: e.dstId, verdict }); projAdopted.set(e.srcId, a); }
+  }
+  const conceptGroundsCap = new Map<number, Set<number>>();
+  const capGroundedBy = new Map<number, Set<number>>();
+  for (const e of edges) if (e.kind === "GROUNDS") {
+    (conceptGroundsCap.get(e.srcId) ?? conceptGroundsCap.set(e.srcId, new Set()).get(e.srcId)!).add(e.dstId);
+    (capGroundedBy.get(e.dstId) ?? capGroundedBy.set(e.dstId, new Set()).get(e.dstId)!).add(e.srcId);
+  }
+  const conceptLinks = new Map<number, Array<{ concept: number; rel?: string }>>();
+  for (const e of edges) if (e.kind === "VAULT_LINK") {
+    const rel = typeof e.data.rel === "string" ? e.data.rel : undefined;
+    (conceptLinks.get(e.srcId) ?? conceptLinks.set(e.srcId, []).get(e.srcId)!).push({ concept: e.dstId, rel });
+    (conceptLinks.get(e.dstId) ?? conceptLinks.set(e.dstId, []).get(e.dstId)!).push({ concept: e.srcId, rel });
   }
 
   const catByCap = await buildCatalogueCapIndex(evaluatedFullNames);
@@ -177,18 +191,74 @@ export async function computeLeaps(userId: number, opts: { scopeProject?: string
     }
   }
 
+  for (const pid of projectIds) {
+    const pcaps = projHasCap.get(pid); if (!pcaps) continue;
+    const bridged = new Map<number, Map<number, { fromConcept: string; toConcept: string; rel?: string }>>();
+    for (const capId of pcaps.keys()) {
+      for (const conceptId of capGroundedBy.get(capId) ?? []) {
+        const fromConcept = byId.get(conceptId)?.label ?? "";
+        for (const { concept: c2, rel } of conceptLinks.get(conceptId) ?? []) {
+          if (rel === "same-as") continue;
+          const toConcept = byId.get(c2)?.label ?? "";
+          for (const kPrime of conceptGroundsCap.get(c2) ?? []) {
+            if (kPrime === capId || isSynonymOfProject(kPrime, pcaps)) continue;
+            const m = bridged.get(capId) ?? bridged.set(capId, new Map()).get(capId)!;
+            if (!m.has(kPrime)) m.set(kPrime, { fromConcept, toConcept, rel });
+          }
+        }
+      }
+    }
+    for (const [capId, kPrimes] of bridged) {
+      const kLabel = capById.get(capId)?.label ?? "";
+      for (const [kPrimeId, path] of kPrimes) {
+        const kPrime = capById.get(kPrimeId); if (!kPrime) continue;
+        let donor: number | null = null;
+        for (const q of capHasProj.get(kPrimeId) ?? []) {
+          if (q === pid || sameProduct(pid, q)) continue;
+          donor = q; break;
+        }
+        let candidate: string | null = null, url: string | null = null, stars: number | null = null;
+        let sourceProject: string | null = null, candBacked = false;
+        if (donor != null) {
+          sourceProject = slugOf(donor);
+          const adoptedThere = (projAdopted.get(donor) ?? []).find((x) => fills.get(x.cand)?.has(kPrimeId));
+          const candNode = adoptedThere ? candNodeById.get(adoptedThere.cand) : null;
+          if (candNode) { candidate = String(candNode.data.fullName ?? candNode.label); url = (candNode.data.url as string) ?? null; stars = (candNode.data.stars as number) ?? null; candBacked = true; }
+        } else {
+          const cat = catByCap.get(kPrime.label.toLowerCase());
+          if (!cat) continue;
+          candidate = cat.fullName; url = cat.url; stars = cat.stars;
+        }
+        const key = `vault:${pid}:${kPrimeId}:${candidate ? norm(candidate) : kPrimeId}`;
+        if (seen.has(key)) continue; seen.add(key);
+        const wikilink = path.fromConcept && path.toConcept ? `via your vault: [[${path.fromConcept}]] → [[${path.toConcept}]]; ` : "";
+        const via = sourceProject
+          ? `${wikilink}${kLabel} relates to ${kPrime.label}, which you ${candBacked ? "brought into" : "have in"} ${sourceProject} but ${slugOf(pid)} doesn't have`
+          : `${wikilink}${kLabel} relates to ${kPrime.label} (not in ${slugOf(pid)} yet); ${candidate} fills it`;
+        leaps.push({
+          kind: "vault", forProject: slugOf(pid), capability: kPrime.label,
+          candidate, url, stars, sourceProject, usersEndorsed: null, via,
+          score: LEAP_VAULT_W * (candBacked ? CANDIDATE_BACKED_MULT : 1),
+        });
+      }
+    }
+  }
+
   leaps.sort((a, b) => b.score - a.score);
   const perProject = new Map<string, number>();
   const perPair = new Map<string, number>();
+  const perVault = new Map<string, number>();
   const out: Leap[] = [];
   for (const l of leaps) {
     const n = perProject.get(l.forProject) ?? 0;
     if (n >= 4) continue;
+    if (l.kind === "vault" && (perVault.get(l.forProject) ?? 0) >= LEAP_VAULT_PER_PROJECT) continue;
     const pairKey = `${l.forProject}|${l.kind}|${l.sourceProject ?? ""}`;
     const pn = perPair.get(pairKey) ?? 0;
     if (l.kind === "cross-project" && pn >= 2) continue;
     perProject.set(l.forProject, n + 1);
     perPair.set(pairKey, pn + 1);
+    if (l.kind === "vault") perVault.set(l.forProject, (perVault.get(l.forProject) ?? 0) + 1);
     out.push(l);
     if (out.length >= limit) break;
   }

@@ -44,10 +44,18 @@ export type ProjectSummary = {
     detected: string[];
   };
 
+  vaultConcepts?: VaultConcept[];
+
   generatedAt: string;
   sourceFiles: string[];
   llmModel: string;
   promptVersion: string;
+};
+
+export type VaultConcept = {
+  title: string;
+  grounds?: string[];
+  links?: { to: string; rel?: "relates" | "refines" | "depends" | "same-as" | "contrast" }[];
 };
 
 export type SummarizeInput = {
