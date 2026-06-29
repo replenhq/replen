@@ -23,3 +23,5 @@ scripts/*.local.sh
 scripts/*.local.plist
 
 *.local.md
+
+testbed/
