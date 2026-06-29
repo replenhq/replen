@@ -27,6 +27,23 @@ export function semverLt(a: string, b: string): boolean {
   return false;
 }
 
+import mcpHighlightsRaw from "./mcp-highlights.json";
+
+const MCP_MINOR_HIGHLIGHTS: Record<string, string> = mcpHighlightsRaw as Record<string, string>;
+
+function missingHighlights(cv: number[], lv: number[]): string[] {
+  const out: string[] = [];
+  if (cv[0] !== lv[0]) {
+    const top = MCP_MINOR_HIGHLIGHTS[`${lv[0]}.${lv[1]}`];
+    return top ? [top] : [];
+  }
+  for (let minor = (cv[1] ?? 0) + 1; minor <= (lv[1] ?? 0); minor++) {
+    const note = MCP_MINOR_HIGHLIGHTS[`${lv[0]}.${minor}`];
+    if (note) out.push(note);
+  }
+  return out;
+}
+
 export async function clientUpgradeNudge(clientHeader: string | null): Promise<string> {
   const latest = await latestMcpVersion();
   if (!latest) return "";
@@ -35,7 +52,16 @@ export async function clientUpgradeNudge(clientHeader: string | null): Promise<s
   const cv = cur.split(".").map((n) => parseInt(n, 10) || 0);
   const lv = latest.split(".").map((n) => parseInt(n, 10) || 0);
   if (cv[0] > lv[0] || (cv[0] === lv[0] && (cv[1] ?? 0) >= (lv[1] ?? 0))) return "";
-  return "_Heads up, a newer Replen is available (this is how you get new features like Leaps and Recall). Run `npx -y @replen/mcp@latest` and restart your session to update — it clears the stale npx cache._";
+
+  const notes = missingHighlights(cv, lv);
+  const whatsNew = notes.length ? ` — it brings ${joinList(notes)}` : "";
+  return `_A newer Replen is available (v${lv[0]}.${lv[1]})${whatsNew}. Run \`npx replen\` to update — it re-pins the MCP to the latest build and refreshes the skill — then restart your session._`;
+}
+
+function joinList(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
 export function withUpgradeNudge(displayText: string | null, nudge: string): string | null {

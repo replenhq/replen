@@ -10,6 +10,10 @@ export type Config = {
   base: string;
   savedAt: string;
   projectRoots?: string[];
+  vaults?: {
+    global?: string[];
+    byRepo?: Record<string, string>;
+  };
 };
 
 export async function readConfig(): Promise<Config | null> {
