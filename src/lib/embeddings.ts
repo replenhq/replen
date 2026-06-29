@@ -218,7 +218,7 @@ export function projectEmbeddingText(input: {
 }
 
 export type FacetEmbedding = { label: string; vec: number[]; repo?: string; modality?: import("../projects/modality").Modality[]; provenance?: import("../projects/modality").Provenance; paths?: string[] };
-export type StoredFacetEmbeddings = { hash: string; facets: FacetEmbedding[] };
+export type StoredFacetEmbeddings = { hash: string; facets: FacetEmbedding[]; codeHash?: string };
 
 const GENERIC_FACETS = new Set([
   "api", "apis", "web", "webapp", "app", "application", "ui", "ux", "frontend",
@@ -296,6 +296,16 @@ export function projectDomainContext(input: {
 
 export function serialiseFacetEmbeddings(v: StoredFacetEmbeddings): string {
   return JSON.stringify(v);
+}
+
+export function parseFacetCodeHash(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const o = JSON.parse(raw) as Partial<StoredFacetEmbeddings>;
+    return typeof o?.codeHash === "string" ? o.codeHash : null;
+  } catch {
+    return null;
+  }
 }
 
 export function parseStoredFacetEmbeddings(raw: string | null | undefined): FacetEmbedding[] {

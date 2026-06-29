@@ -5,6 +5,7 @@ import { authenticate, corsHeaders } from "../../mcp/_auth";
 import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
 import { cosineSimilarity, parseStoredEmbedding, parseStoredFacetEmbeddings, type FacetEmbedding } from "@/lib/embeddings";
+import { parentCapabilityLabel } from "@/projects/immersion";
 import { domainPriorPenalty } from "@/lib/domain-prior";
 import { isSolid, coveredByDeps, normOwnedDep } from "@/lib/solid-match";
 import { catalogueMatches, adjacentMatches } from "@/catalogue/reader";
@@ -538,9 +539,10 @@ export async function GET(req: Request) {
         if (Number.isFinite(best)) {
           cosine = best;
           if (bestFacetLabel !== null && bestFacetCos >= cVal) {
-            matchedFacet = bestFacetLabel;
+            const displayLabel = parentCapabilityLabel(bestFacetLabel);
+            matchedFacet = displayLabel;
             matchedProvenance = bestFacetProv;
-            reasons.push(`fits your ${bestFacetLabel} capability: ${(bestFacetCos * 100).toFixed(0)}%`);
+            reasons.push(`fits your ${displayLabel} capability: ${(bestFacetCos * 100).toFixed(0)}%`);
           } else {
             reasons.push(`semantic similarity: ${(best * 100).toFixed(0)}%`);
           }

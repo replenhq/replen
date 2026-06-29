@@ -12,13 +12,17 @@ import {
   projectEmbeddingText,
   serialiseEmbedding,
   serialiseFacetEmbeddings,
+  parseFacetCodeHash,
 } from "../lib/embeddings";
 import { facetInputsFor, embedFacets } from "../projects/facets";
+import { embedCodeFacets, mergeCodeFacets, blobHasCodeFacets } from "../projects/immersion";
+import { isSelfHost, resolveImmersionTier } from "../lib/immersion-tier";
 import { projectQualityIssues, qualityGateSummary } from "../projects/quality";
 import { buildUserGraph } from "../graph/build";
 import { refreshCatalogue, promoteCandidatesToCatalogue } from "../catalogue/builder";
 import { SEED_CAPABILITIES, isSeedCapability } from "../catalogue/seed-capabilities";
 import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
 function sha256Hex(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
@@ -170,6 +174,12 @@ async function executePipeline(
     await refreshStaleProjectEmbeddings(runId, userId).catch((e) =>
       console.warn(`[pipeline] user=${userId} project embeddings failed:`, e),
     );
+
+    if (isSelfHost()) {
+      await refreshStaleProjectCodeFacets(runId, userId, settings).catch((e) =>
+        console.warn(`[pipeline] user=${userId} immersion code facets failed:`, e),
+      );
+    }
 
     await (async () => {
       const projs = await db
@@ -583,6 +593,67 @@ async function refreshStaleProjectEmbeddings(runId: number, userId: number): Pro
   }
   if (skippedNoSummary > 0) {
     void recordEvent(runId, userId, "scan", `Project embeddings skipped for ${skippedNoSummary} project(s) (no summary or tags yet)`);
+  }
+}
+
+async function refreshStaleProjectCodeFacets(
+  runId: number,
+  userId: number,
+  settings: typeof schema.userSettings.$inferSelect | undefined,
+): Promise<void> {
+  const accountTier = settings?.immersionTier ?? null;
+  const projects = await db
+    .select()
+    .from(schema.projectProfiles)
+    .where(and(
+      eq(schema.projectProfiles.userId, userId),
+      eq(schema.projectProfiles.active, true),
+      eq(schema.projectProfiles.included, true),
+    ));
+  if (projects.length === 0) return;
+
+  let grounded = 0;
+  let filesTotal = 0;
+  let chunksTotal = 0;
+  for (const p of projects) {
+    const tier = resolveImmersionTier({ accountTier, repoTier: p.immersionTier });
+    if (tier === "off") continue;
+
+    const localPath = p.localPath;
+    if (!localPath || localPath.startsWith("github:")) continue;
+    try {
+      const st = statSync(localPath);
+      if (!st.isDirectory()) continue;
+    } catch {
+      continue;
+    }
+
+    let summary: ProjectSummary | null = null;
+    if (p.summaryJson) {
+      try { summary = JSON.parse(p.summaryJson) as ProjectSummary; } catch { }
+    }
+    const specs = (summary?.capabilities ?? []).filter((c) => c?.paths?.length);
+    if (specs.length === 0) continue;
+
+    const priorHash = parseFacetCodeHash(p.facetEmbeddings);
+    const result = await embedCodeFacets(specs, localPath, { priorHash });
+    if (result.unchanged) continue;
+
+    if (result.facets.length === 0 && !blobHasCodeFacets(p.facetEmbeddings)) continue;
+
+    await db
+      .update(schema.projectProfiles)
+      .set({
+        facetEmbeddings: mergeCodeFacets(p.facetEmbeddings, result.facets, result.hash),
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.projectProfiles.id, p.id));
+    grounded++;
+    filesTotal += result.filesRead;
+    chunksTotal += result.chunksEmbedded;
+  }
+  if (grounded > 0) {
+    void recordEvent(runId, userId, "scan", `Immersion: code-grounded ${grounded} project(s) — ${chunksTotal} chunk(s) from ${filesTotal} file(s)`);
   }
 }
 

@@ -9,6 +9,7 @@ type BulkProjectInput = {
   name?: string;
   tags?: string[];
   primaryLanguage?: string;
+  localPath?: string;
 };
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
@@ -53,6 +54,7 @@ export async function POST(req: Request) {
     name: string;
     tags: string[] | null;
     primaryLanguage: string | null;
+    localPath: string | null;
   };
   const cleaned: CleanInput[] = [];
   for (const p of body.projects) {
@@ -70,6 +72,11 @@ export async function POST(req: Request) {
     const lang = typeof p.primaryLanguage === "string" && p.primaryLanguage.trim().length > 0
       ? p.primaryLanguage.trim().slice(0, 40)
       : null;
+    const lp = typeof p.localPath === "string" ? p.localPath.trim() : "";
+    const localPath = lp.length > 0 && lp.length <= 512 && !lp.startsWith("github:")
+      && (lp.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(lp))
+      ? lp
+      : null;
     cleaned.push({
       slug,
       githubFullName: gfn,
@@ -80,6 +87,7 @@ export async function POST(req: Request) {
       })(),
       tags,
       primaryLanguage: lang,
+      localPath,
     });
   }
 
@@ -131,6 +139,7 @@ export async function POST(req: Request) {
           path,
           ...(tagsJson ? { tags: tagsJson } : {}),
           ...(c.primaryLanguage ? { primaryLanguage: c.primaryLanguage } : {}),
+          ...(c.localPath ? { localPath: c.localPath } : {}),
           updatedAt: now,
         })
         .where(eq(schema.projectProfiles.id, target.id));
@@ -153,6 +162,7 @@ export async function POST(req: Request) {
         llmProvider: "auto",
         ...(tagsJson ? { tags: tagsJson } : {}),
         ...(c.primaryLanguage ? { primaryLanguage: c.primaryLanguage } : {}),
+        ...(c.localPath ? { localPath: c.localPath } : {}),
         updatedAt: now,
       }).returning({ id: schema.projectProfiles.id });
       const newId = inserted[0]?.id ?? -1;

@@ -61,6 +61,7 @@ export async function syncDiscoveredProjects({
       name: p.name,
       tags: p.tags,
       primaryLanguage: p.primaryLanguage ?? undefined,
+      localPath: p.localPath,
     })),
   };
 
@@ -98,7 +99,7 @@ export async function syncDiscoveredProjects({
   return { discovered: result.projects.length, created, updated };
 }
 
-async function resolveAndWalk(explicitRoots: string[]): Promise<{
+export async function resolveAndWalk(explicitRoots: string[]): Promise<{
   result: DiscoveryResult;
   source: RootSource;
   prompted: boolean;

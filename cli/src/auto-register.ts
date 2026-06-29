@@ -121,6 +121,7 @@ async function postProjectsBulk(
           name: p.name,
           tags: p.tags,
           primaryLanguage: p.primaryLanguage ?? undefined,
+          localPath: p.localPath,
         })),
       }),
       signal: ctrl.signal,

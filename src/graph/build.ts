@@ -5,6 +5,7 @@ import { parseStoredFacetEmbeddings, parseStoredEmbedding, cosineSimilarity, nor
 import { deriveProductKey } from "../projects/product-key";
 import { louvain } from "./community";
 import { type Modality, type Provenance } from "../projects/modality";
+import { isCodeFacet } from "../projects/immersion";
 import { isNoiseFacetLabel, isGenericProbeFacetLabel } from "../projects/doc-sections";
 import { parseTechSummaryDeps } from "../fetchers/stack-watch/registry";
 
@@ -95,6 +96,7 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
     }
 
     for (const f of parseStoredFacetEmbeddings(p.facetEmbeddings ?? null)) {
+      if (isCodeFacet(f)) continue;
       let label = f.label;
       let provenance = (f.provenance ?? "inferred") as Provenance;
       const rule = curationByKey.get(norm(label));
