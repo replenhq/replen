@@ -7,6 +7,7 @@ const SELF_DIR = dirname(fileURLToPath(import.meta.url));
 const BUNDLED_SKILLS_ROOT = join(SELF_DIR, "..", "extras", "skills");
 
 const CLAUDE_SKILLS_ROOT = join(homedir(), ".claude", "skills");
+const CLAUDE_COMMANDS_ROOT = join(homedir(), ".claude", "commands");
 
 type SkillSpec = {
   name: string;
@@ -38,6 +39,12 @@ export function installSkills(): void {
       try { rmSync(join(CLAUDE_SKILLS_ROOT, old), { recursive: true, force: true }); } catch { }
     }
   }
+  try {
+    const legacyCmd = join(CLAUDE_COMMANDS_ROOT, "replen.md");
+    if (existsSync(legacyCmd) && readFileSync(legacyCmd, "utf8").includes("replen-match")) {
+      rmSync(legacyCmd, { force: true });
+    }
+  } catch { }
   let installed = 0;
   for (const skill of SKILLS) {
     for (const rel of skill.files) {
