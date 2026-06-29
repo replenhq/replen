@@ -4,8 +4,9 @@ import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
 import { authenticate, corsHeaders } from "../../mcp/_auth";
 import { checkEligibility } from "@/analyzer/eligibility";
 import type { RepoShape } from "@/fetchers/repo-shape";
-import { cosineSimilarity, parseStoredEmbedding, parseStoredFacetEmbeddings, type FacetEmbedding } from "@/lib/embeddings";
+import { cosineSimilarity, topKmean, parseStoredEmbedding, parseStoredFacetEmbeddings, type FacetEmbedding } from "@/lib/embeddings";
 import { parentCapabilityLabel } from "@/projects/immersion";
+import { sanitizeForMarkdown } from "@/lib/handoff-template";
 import { domainPriorPenalty } from "@/lib/domain-prior";
 import { isSolid, coveredByDeps, normOwnedDep } from "@/lib/solid-match";
 import { catalogueMatches, adjacentMatches } from "@/catalogue/reader";
@@ -30,7 +31,7 @@ import type { Modality, Provenance } from "@/projects/modality";
 import { modalitiesDisjoint, coerceModalities } from "@/projects/modality";
 
 function clipDesc(desc: string, max: number): string {
-  const d = desc.trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
+  const d = sanitizeForMarkdown(desc).trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
   if (d.length <= max) return d;
   const cut = d.slice(0, max);
   const lastSpace = cut.lastIndexOf(" ");
@@ -432,6 +433,10 @@ export async function GET(req: Request) {
 
   const FACET_CAL_PCTL = Math.min(0.99, Math.max(0.5, parseFloat(process.env.REPLEN_FACET_CAL_PCTL ?? "0.85")));
   const FACET_CAL_MARGIN = Math.max(0, parseFloat(process.env.REPLEN_FACET_CAL_MARGIN ?? "0.04"));
+  const FACET_AGG = process.env.REPLEN_FACET_AGG ?? "max";
+  const FACET_AGG_K = Math.max(1, parseInt(process.env.REPLEN_FACET_AGG_K ?? "3", 10) || 3);
+  const PROVENANCE_RANK_WEIGHT = Math.max(0, parseFloat(process.env.REPLEN_PROVENANCE_RANK_WEIGHT ?? "0"));
+  const provTrustUnit = (p: Provenance | null): number => (p === "grounded" ? 1 : p === "extracted" ? 0.5 : 0);
   const FACET_IDF_WEIGHT = Math.max(0, parseFloat(process.env.REPLEN_FACET_IDF_WEIGHT ?? "0.06"));
   const FACET_CAL_MIN_POOL = Math.max(20, parseInt(process.env.REPLEN_FACET_CAL_MIN_POOL ?? "40", 10) || 40);
   const vecByRepo = new Map<string, number[]>();
@@ -501,6 +506,7 @@ export async function GET(req: Request) {
     }
 
     let cosine: number | null = null;
+    let rankCosine: number | null = null;
     let centroidCos: number | null = null;
     let domainAnchorCos: number | null = null;
     let matchedFacet: string | null = null;
@@ -522,22 +528,26 @@ export async function GET(req: Request) {
         let bestFacetCos = -Infinity;
         let bestFacetLabel: string | null = null;
         let bestFacetProv: Provenance | null = null;
+        const facetCosines: number[] = [];
         for (const f of probeFacets) {
           if (suppressedMods && f.modality?.length && f.modality.some((m) => suppressedMods.has(m))) continue;
           if (modalitiesDisjoint(f.modality, candModality)) continue;
           const fSim = cosineSimilarity(f.vec, candEmbedding);
+          if (Number.isFinite(fSim)) facetCosines.push(fSim);
           if (Number.isFinite(fSim) && fSim > bestFacetCos) {
             bestFacetCos = fSim;
             bestFacetLabel = f.label;
             bestFacetProv = f.provenance ?? null;
           }
         }
+        const aggFacetCos = FACET_AGG === "topk-mean" && facetCosines.length ? topKmean(facetCosines, FACET_AGG_K) : bestFacetCos;
 
         const cVal = centroidCos ?? -Infinity;
         const best = Math.max(cVal, bestFacetCos);
         facetLeadsCentroid = Number.isFinite(bestFacetCos) && bestFacetCos >= cVal + FACET_LEAD;
         if (Number.isFinite(best)) {
           cosine = best;
+          rankCosine = (FACET_AGG === "topk-mean" && Number.isFinite(aggFacetCos)) ? Math.max(cVal, aggFacetCos) : best;
           if (bestFacetLabel !== null && bestFacetCos >= cVal) {
             const displayLabel = parentCapabilityLabel(bestFacetLabel);
             matchedFacet = displayLabel;
@@ -593,7 +603,7 @@ export async function GET(req: Request) {
       continue;
     }
 
-    let rank = cosine ?? -1;
+    let rank = (rankCosine ?? cosine) ?? -1;
     rank += tasteBoost(candVec, taste);
     rank += priorBoost(outcomePriors.source, sourcePrefix(c.source));
     if (isCovered(matchedFacet)) rank -= COVERED_PENALTY;
@@ -606,6 +616,7 @@ export async function GET(req: Request) {
       const base = facetBaseline.get(matchedFacet);
       if (base !== undefined) rank -= FACET_IDF_WEIGHT * base;
       if (domainAnchorCos !== null) rank -= domainPriorPenalty(domainAnchorCos, DOMAIN_PRIOR_WEIGHT, DOMAIN_PRIOR_FLOOR);
+      if (PROVENANCE_RANK_WEIGHT > 0) rank += PROVENANCE_RANK_WEIGHT * provTrustUnit(matchedProvenance);
     }
 
     filtered.push({

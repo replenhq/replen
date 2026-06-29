@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, hkdfSync } from "node:crypto";
 
 const PREFIX_V1 = "enc:v1:";
 const PREFIX_V2 = "enc:v2:";
@@ -167,6 +167,16 @@ export function decryptWithDek(stored: string, dek: Buffer): string {
       throw eAad;
     }
   }
+}
+
+export function linkSigningKey(): Buffer {
+  return Buffer.from(hkdfSync("sha256", getMasterKey(), Buffer.alloc(0), Buffer.from("replen-link-sign-v1"), 32));
+}
+
+export function legacyLinkSigningKey(): string {
+  const k = process.env.ENCRYPTION_KEY;
+  if (!k) throw new Error("ENCRYPTION_KEY required for link signing");
+  return k;
 }
 
 export function hashIngestToken(token: string): string {

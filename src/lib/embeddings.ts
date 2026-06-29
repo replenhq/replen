@@ -133,6 +133,12 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return dot;
 }
 
+export function topKmean(xs: number[], k: number): number {
+  if (!xs.length) return -Infinity;
+  const top = [...xs].sort((a, b) => b - a).slice(0, Math.max(1, k));
+  return top.reduce((a, b) => a + b, 0) / top.length;
+}
+
 export function normalizeVec(v: number[]): number[] {
   let mag = 0;
   for (let i = 0; i < v.length; i++) mag += v[i] * v[i];
