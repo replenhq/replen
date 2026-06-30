@@ -23,7 +23,7 @@ function AtlasSubStrip({ view, nodes, edges, note }: { view: "graph" | "carts"; 
   );
 }
 
-export default async function AtlasPage({ searchParams }: { searchParams: Promise<{ node?: string; view?: string; cart?: string; layout?: string; q?: string; prov?: string; mod?: string }> }) {
+export default async function AtlasPage({ searchParams }: { searchParams: Promise<{ node?: string; view?: string; cart?: string; layout?: string; q?: string; prov?: string; mod?: string; proj?: string }> }) {
   const user = await requireUser();
   const sp = await searchParams;
   const focusNode = sp.node ?? null;
@@ -38,7 +38,7 @@ export default async function AtlasPage({ searchParams }: { searchParams: Promis
         <AtlasSubStrip view="carts" nodes={engine.nodeCount} edges={engine.edgeCount} />
         <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
           <CartsView engine={engine} activeId={activeId} layout={layout}
-            filters={{ q: sp.q, provenance: sp.prov, modality: sp.mod }} />
+            filters={{ q: sp.q, provenance: sp.prov, modality: sp.mod, project: sp.proj }} />
         </div>
       </main>
     );
