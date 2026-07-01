@@ -26,6 +26,24 @@ export type CartCard = {
 export type CartCardDetail = CartCard;
 export type CartGroup = { key: string; label: string; total: number; cards: CartCard[] };
 
+export type CartMapPoint = {
+  node: string;
+  label: string;
+  kind: string;
+  theme: string | null;
+  provenance: string | null;
+  modality: string | null;
+  verdict: string | null;
+};
+
+export type CartTimelineItem = {
+  node: string;
+  title: string;
+  at: number | null;
+  tag: string | null;
+  sub: string | null;
+};
+
 export type CartResult = {
   id: string;
   name: string;
@@ -37,6 +55,8 @@ export type CartResult = {
   rows: Record<string, string | number | boolean | string[] | null>[];
   barMax: number;
   groups?: CartGroup[];
+  points?: CartMapPoint[];
+  timeline?: CartTimelineItem[];
   summary?: { text: string; accent?: boolean }[];
 };
 
