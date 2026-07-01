@@ -1,4 +1,9 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+
+const ctEqStr = (a: string, b: string): boolean => {
+  const ba = Buffer.from(a, "utf8"), bb = Buffer.from(b, "utf8");
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
+};
 
 type Entry = { token: string; base: string; userId: number; state: string; expiresAt: number };
 
@@ -36,7 +41,7 @@ export function redeemCliAuthCode(code: string, state: string): RedeemResult {
   const entry = codes.get(code);
   if (!entry) return { ok: false, error: "unknown or expired code" };
   codes.delete(code);
-  if (entry.state !== state) return { ok: false, error: "state mismatch" };
+  if (!ctEqStr(entry.state, state)) return { ok: false, error: "state mismatch" };
   if (entry.expiresAt < Date.now()) return { ok: false, error: "code expired" };
   return { ok: true, token: entry.token, base: entry.base, userId: entry.userId };
 }

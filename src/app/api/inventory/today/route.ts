@@ -32,10 +32,11 @@ import { modalitiesDisjoint, coerceModalities } from "@/projects/modality";
 
 function clipDesc(desc: string, max: number): string {
   const d = sanitizeForMarkdown(desc).trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
-  if (d.length <= max) return d;
-  const cut = d.slice(0, max);
-  const lastSpace = cut.lastIndexOf(" ");
-  return (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\s]+$/, "");
+  if (!d) return "";
+  const clipped = d.length <= max
+    ? d
+    : (() => { const cut = d.slice(0, max); const lastSpace = cut.lastIndexOf(" "); return (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\s]+$/, ""); })();
+  return `"${clipped}"`;
 }
 
 export async function GET(req: Request) {
