@@ -597,6 +597,24 @@ export const userGraphMeta = sqliteTable("user_graph_meta", {
   builtAt: integer("built_at", { mode: "timestamp" }),
 });
 
+export const atlasCarts = sqliteTable(
+  "atlas_carts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull(),
+    name: text("name").notNull(),
+    baseCart: text("base_cart").notNull(),
+    layout: text("layout"),
+    filtersJson: text("filters_json"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    uniqName: uniqueIndex("uniq_atlas_cart_user_name").on(t.userId, t.name),
+    idxUser: index("idx_atlas_cart_user").on(t.userId),
+  }),
+);
+
 export const pricingTools = sqliteTable(
   "pricing_tools",
   {

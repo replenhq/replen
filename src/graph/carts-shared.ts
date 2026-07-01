@@ -70,6 +70,8 @@ export type CartFilters = {
 
 export type CartMeta = { id: string; name: string; description: string; icon: string; layout: CartLayout };
 
+export type SavedCart = { id: number; name: string; baseCart: string; layout: CartLayout | null; filters: CartFilters };
+
 export const VERDICT_COLUMNS = ["adopt", "port", "cherry-pick", "clean-room", "upgrade", "skip"];
 
 export const CARTS: CartMeta[] = [
