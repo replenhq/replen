@@ -147,20 +147,43 @@ export function normalizeVec(v: number[]): number[] {
   return v.map((x) => x / mag);
 }
 
+function encodeF32(vector: number[]): string {
+  const dv = new DataView(new ArrayBuffer(vector.length * 4));
+  for (let i = 0; i < vector.length; i++) dv.setFloat32(i * 4, vector[i], true);
+  return Buffer.from(dv.buffer).toString("base64");
+}
+function decodeF32(b64: string): number[] | null {
+  const buf = Buffer.from(b64, "base64");
+  if (buf.byteLength === 0 || buf.byteLength % 4 !== 0) return null;
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const n = buf.byteLength / 4;
+  const out = new Array<number>(n);
+  for (let i = 0; i < n; i++) out[i] = dv.getFloat32(i * 4, true);
+  return out;
+}
+
 export function parseStoredEmbedding(raw: string | null | undefined): number[] | null {
   if (!raw) return null;
+  if (raw.charCodeAt(0) === 0x5b ) {
+    try {
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr) || arr.length !== DIMS) return null;
+      if (!arr.every((n) => typeof n === "number")) return null;
+      return arr;
+    } catch {
+      return null;
+    }
+  }
   try {
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr) || arr.length !== DIMS) return null;
-    if (!arr.every((n) => typeof n === "number")) return null;
-    return arr;
+    const v = decodeF32(raw);
+    return v && v.length === DIMS ? v : null;
   } catch {
     return null;
   }
 }
 
 export function serialiseEmbedding(vector: number[]): string {
-  return JSON.stringify(vector);
+  return encodeF32(vector);
 }
 
 export function candidateEmbeddingText(input: {
