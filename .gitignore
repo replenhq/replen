@@ -25,3 +25,4 @@ scripts/*.local.plist
 *.local.md
 
 testbed/
+mcp/mcp-publisher
