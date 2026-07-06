@@ -154,6 +154,12 @@ function setupCodex(token: string, base: string): HostSetupResult {
   const path = CODEX_CONFIG;
   try {
     backupIfExists(path);
+    if (existsSync(path)) {
+      const raw = readFileSync(path, "utf8");
+      if (/^\s*#/m.test(raw)) {
+        console.warn(`  ⚠ ${path}: comments/formatting in this TOML aren't preserved when Replen edits it (a .bak was saved next to it).`);
+      }
+    }
     const config = readToml(path);
     const mcpServers = (config.mcp_servers as Record<string, unknown> | undefined) ?? {};
     const existed = !!mcpServers[SERVER_NAME];
@@ -208,7 +214,7 @@ function backupIfExists(path: string): void {
   if (!existsSync(path)) return;
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   const backup = `${path}.bak.${ts}`;
-  writeFileSync(backup, readFileSync(path));
+  writeFileSync(backup, readFileSync(path), { mode: 0o600 });
 }
 
 const HOOK_COMMAND = `npx --quiet replen@${cliVersion()} check-new --hook`;

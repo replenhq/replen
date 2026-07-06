@@ -12,13 +12,15 @@ function normalizePrivateKey(): string {
 
 const isProd = process.env.NODE_ENV === "production";
 
+const cookieSignatureKeys = [
+  process.env.COOKIE_SECRET_CURRENT,
+  process.env.COOKIE_SECRET_PREVIOUS,
+].filter((k): k is string => typeof k === "string" && k.length > 0);
+
 export const authConfig = {
   apiKey: (process.env.FIREBASE_API_KEY || process.env.NEXT_PUBLIC_FIREBASE_API_KEY)!,
   cookieName: "__session",
-  cookieSignatureKeys: [
-    process.env.COOKIE_SECRET_CURRENT!,
-    process.env.COOKIE_SECRET_PREVIOUS!,
-  ],
+  cookieSignatureKeys,
   cookieSerializeOptions: {
     path: "/",
     httpOnly: true,

@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { resolve, sep } from "node:path";
 import { loadConfigOrExit, apiGet, apiPost } from "./api.js";
 import { resolveAndWalk } from "./sync-projects.js";
 import type { Config } from "./config.js";
@@ -64,10 +64,13 @@ async function send(cfg: Config): Promise<void> {
     if (manifest.tier === "off" || !Array.isArray(manifest.paths) || manifest.paths.length === 0) continue;
     withPaths++;
 
+    const root = resolve(repo.localPath);
     const files: Array<{ rel: string; content: string }> = [];
     for (const rel of manifest.paths) {
       try {
-        const abs = join(repo.localPath, rel);
+        if (typeof rel !== "string" || rel.split(/[\\/]/).includes("..")) continue;
+        const abs = resolve(root, rel);
+        if (abs !== root && !abs.startsWith(root + sep)) continue;
         const st = statSync(abs);
         if (!st.isFile() || st.size > MAX_FILE_BYTES) continue;
         const content = readFileSync(abs, "utf8");

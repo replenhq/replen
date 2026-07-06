@@ -1,5 +1,5 @@
 import { db, schema } from "../db/client";
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import { runDiscoveredFetchers, runScoutedFetchers } from "../fetchers";
 import { runAnalysis } from "../analyzer/pipeline";
 import { discoverProjectsForUser, parseShapeJson, upsertProjects } from "../projects/loader";
@@ -66,6 +66,32 @@ function friendlyRegenReason(reason: string): string {
   }
 }
 
+const STALE_RUN_MS = 45 * 60_000;
+
+async function claimRunSlot(userId: number): Promise<number | null> {
+  const staleCutoff = new Date(Date.now() - STALE_RUN_MS);
+  await db
+    .update(schema.digestRuns)
+    .set({ finishedAt: new Date() })
+    .where(and(
+      eq(schema.digestRuns.userId, userId),
+      isNull(schema.digestRuns.finishedAt),
+      lt(schema.digestRuns.startedAt, staleCutoff),
+    ));
+  const nowSec = Math.floor(Date.now() / 1000);
+  const res = await db.run(sql`
+    INSERT INTO digest_runs (user_id, started_at)
+    SELECT ${userId}, ${nowSec}
+    WHERE NOT EXISTS (
+      SELECT 1 FROM digest_runs WHERE user_id = ${userId} AND finished_at IS NULL
+    )
+  `);
+  const affected = (res as { rowsAffected?: number }).rowsAffected ?? 0;
+  if (affected === 0) return null;
+  const rowid = (res as { lastInsertRowid?: bigint | number }).lastInsertRowid;
+  return rowid != null ? Number(rowid) : null;
+}
+
 export async function startPipelineForUser(userId: number): Promise<{ runId: number } | { skipped: string }> {
   const cfg = await resolveUserConfig(userId);
   const settings = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, userId)).get();
@@ -91,16 +117,16 @@ export async function startPipelineForUser(userId: number): Promise<{ runId: num
     }
   }
 
-  const run = await db
-    .insert(schema.digestRuns)
-    .values({ userId, startedAt: new Date() })
-    .returning()
-    .get();
+  const runId = await claimRunSlot(userId);
+  if (runId === null) {
+    console.warn(`[pipeline] user=${userId} skipped: a run is already in flight`);
+    return { skipped: "in-flight" };
+  }
 
-  void executePipeline(run!.id, userId, cfg, settings).catch((e) =>
+  void executePipeline(runId, userId, cfg, settings).catch((e) =>
     console.error(`[pipeline] user=${userId} fire-and-forget execute crashed:`, e),
   );
-  return { runId: run!.id };
+  return { runId };
 }
 
 export async function runPipelineForUser(userId: number) {
@@ -128,13 +154,13 @@ export async function runPipelineForUser(userId: number) {
     }
   }
 
-  const run = await db
-    .insert(schema.digestRuns)
-    .values({ userId, startedAt: new Date() })
-    .returning()
-    .get();
+  const runId = await claimRunSlot(userId);
+  if (runId === null) {
+    console.warn(`[pipeline] user=${userId} skipped: a run is already in flight`);
+    return;
+  }
 
-  await executePipeline(run!.id, userId, cfg, settings);
+  await executePipeline(runId, userId, cfg, settings);
 }
 
 async function executePipeline(
@@ -271,31 +297,32 @@ async function executePipeline(
     } else {
       console.error(`[pipeline] user=${userId} failed`, e);
     }
+  } finally {
+    const usage = endUsageTracking();
+    const cost = totalCostUsd(usage.calls);
+
+    await db
+      .update(schema.digestRuns)
+      .set({
+        finishedAt: new Date(),
+        candidatesFound,
+        reposAnalyzed,
+        matchesCreated,
+        emailSent,
+        errorLog,
+        deepseekInputTokens: usage.deepseekInputTokens,
+        deepseekOutputTokens: usage.deepseekOutputTokens,
+        anthropicInputTokens: usage.anthropicInputTokens,
+        anthropicOutputTokens: usage.anthropicOutputTokens,
+        costUsd: cost,
+        pausedReason,
+      })
+      .where(eq(schema.digestRuns.id, runId));
+
+    console.log(
+      `[pipeline] done: user=${userId} run=${runId} candidates=${candidatesFound} repos=${reposAnalyzed} matches=${matchesCreated} email=${emailSent} cost=$${cost.toFixed(4)}`
+    );
   }
-  const usage = endUsageTracking();
-  const cost = totalCostUsd(usage.calls);
-
-  await db
-    .update(schema.digestRuns)
-    .set({
-      finishedAt: new Date(),
-      candidatesFound,
-      reposAnalyzed,
-      matchesCreated,
-      emailSent,
-      errorLog,
-      deepseekInputTokens: usage.deepseekInputTokens,
-      deepseekOutputTokens: usage.deepseekOutputTokens,
-      anthropicInputTokens: usage.anthropicInputTokens,
-      anthropicOutputTokens: usage.anthropicOutputTokens,
-      costUsd: cost,
-      pausedReason,
-    })
-    .where(eq(schema.digestRuns.id, runId));
-
-  console.log(
-    `[pipeline] done: user=${userId} run=${runId} candidates=${candidatesFound} repos=${reposAnalyzed} matches=${matchesCreated} email=${emailSent} cost=$${cost.toFixed(4)}`
-  );
 }
 
 export async function runPipeline() {
@@ -658,7 +685,7 @@ async function refreshStaleProjectCodeFacets(
 }
 
 async function refreshCatalogueStep(runId: number, userId: number): Promise<void> {
-  const K = Math.max(1, parseInt(process.env.REPLEN_CATALOGUE_MIN_USERS ?? "2", 10) || 2);
+  const K = Math.max(2, parseInt(process.env.REPLEN_CATALOGUE_MIN_USERS ?? "2", 10) || 2);
 
   const all = await db
     .select({ uid: schema.projectProfiles.userId, summaryJson: schema.projectProfiles.summaryJson })

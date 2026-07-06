@@ -5,6 +5,7 @@ import { parseStoredEmbedding, cosineSimilarity } from "./embeddings";
 const SKIP_GAMMA = Math.max(0, parseFloat(process.env.REPLEN_TASTE_GAMMA ?? "0.5"));
 const RELATED_WEIGHT = Math.max(0, parseFloat(process.env.REPLEN_TASTE_RELATED_W ?? "0.5"));
 const MIN_POSITIVES = 2;
+const NEG_MASS_CAP = Math.max(0, parseFloat(process.env.REPLEN_TASTE_NEG_CAP ?? "0.9"));
 
 export async function loadTasteVector(
   userId: number,
@@ -29,21 +30,22 @@ export async function loadTasteVector(
     if (!prev || at > (prev.createdAt?.getTime() ?? 0) || (at === (prev.createdAt?.getTime() ?? 0) && e.id > prev.id)) latest.set(k, e);
   }
 
-  const weights = new Map<number, number>();
+  const posW = new Map<number, number>();
+  const negW = new Map<number, number>();
   let positives = 0;
   for (const e of latest.values()) {
     const positive = e.verdict === "adopt" || e.verdict === "port";
     if (e.projectId != null && e.projectId === scopedProjectId) {
-      if (positive) { weights.set(e.repoId, (weights.get(e.repoId) ?? 0) + 1); positives++; }
-      else if (e.verdict === "skip") weights.set(e.repoId, (weights.get(e.repoId) ?? 0) - SKIP_GAMMA);
+      if (positive) { posW.set(e.repoId, (posW.get(e.repoId) ?? 0) + 1); positives++; }
+      else if (e.verdict === "skip") negW.set(e.repoId, (negW.get(e.repoId) ?? 0) + 1);
     } else if (positive && (e.projectId == null || relatedIds.has(e.projectId) || scopedProjectId == null)) {
-      weights.set(e.repoId, (weights.get(e.repoId) ?? 0) + RELATED_WEIGHT);
+      posW.set(e.repoId, (posW.get(e.repoId) ?? 0) + RELATED_WEIGHT);
       positives++;
     }
   }
   if (positives < MIN_POSITIVES) return null;
 
-  const repoIds = [...weights.keys()];
+  const repoIds = [...new Set([...posW.keys(), ...negW.keys()])];
   const repoRows = await db.select({ id: schema.repos.id, owner: schema.repos.owner, name: schema.repos.name })
     .from(schema.repos).where(inArray(schema.repos.id, repoIds));
   const fullNameById = new Map(repoRows.map((r) => [r.id, `${r.owner}/${r.name}`]));
@@ -72,21 +74,43 @@ export async function loadTasteVector(
     }
   }
 
-  let sum: number[] | null = null;
-  let used = 0;
-  for (const [repoId, w] of weights) {
-    const fn = fullNameById.get(repoId)?.toLowerCase();
-    if (!fn) continue;
-    const v = vecByFullName.get(fn) ?? null;
-    if (!v) continue;
-    if (!sum) sum = new Array(v.length).fill(0);
-    for (let i = 0; i < v.length; i++) sum[i] += v[i] * w;
-    used++;
+  const accumulate = (w: Map<number, number>): { sum: number[] | null; used: number } => {
+    let sum: number[] | null = null;
+    let used = 0;
+    for (const [repoId, wt] of w) {
+      const fn = fullNameById.get(repoId)?.toLowerCase();
+      if (!fn) continue;
+      const v = vecByFullName.get(fn) ?? null;
+      if (!v) continue;
+      if (!sum) sum = new Array(v.length).fill(0);
+      for (let i = 0; i < v.length; i++) sum[i] += v[i] * wt;
+      used++;
+    }
+    return { sum, used };
+  };
+  const pos = accumulate(posW);
+  const neg = accumulate(negW);
+  if (!pos.sum || pos.used < MIN_POSITIVES) return null;
+
+  const l2 = (v: number[]) => Math.sqrt(v.reduce((a, x) => a + x * x, 0));
+  const posMag = l2(pos.sum);
+  if (!Number.isFinite(posMag) || posMag === 0) return null;
+
+  const dim = pos.sum.length;
+  let scale = 1;
+  if (neg.sum) {
+    const negContrib = SKIP_GAMMA * l2(neg.sum);
+    if (negContrib > NEG_MASS_CAP * posMag && negContrib > 0) {
+      scale = (NEG_MASS_CAP * posMag) / negContrib;
+    }
   }
-  if (!sum || used < MIN_POSITIVES) return null;
-  const mag = Math.sqrt(sum.reduce((acc, x) => acc + x * x, 0));
+  const combined = new Array<number>(dim);
+  for (let i = 0; i < dim; i++) {
+    combined[i] = pos.sum[i] - SKIP_GAMMA * scale * (neg.sum ? neg.sum[i] : 0);
+  }
+  const mag = l2(combined);
   if (!Number.isFinite(mag) || mag === 0) return null;
-  return sum.map((x) => x / mag);
+  return combined.map((x) => x / mag);
 }
 
 export function tasteBoost(candVec: number[] | null, taste: number[] | null, weight = parseFloat(process.env.REPLEN_TASTE_BOOST ?? "0.05")): number {

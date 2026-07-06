@@ -5,7 +5,7 @@ import { startPipelineForUser } from "@/scheduler/run-once";
 import { authenticate, corsHeaders } from "../_auth";
 
 const MIN_RUN_GAP_MS = 60_000;
-const STALE_RUN_MS = 10 * 60_000;
+const STALE_RUN_MS = 45 * 60_000;
 
 export async function POST(req: Request) {
   const auth = await authenticate(req);

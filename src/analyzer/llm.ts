@@ -170,20 +170,12 @@ export type UsageSummary = {
 import { AsyncLocalStorage } from "node:async_hooks";
 const usageStore = new AsyncLocalStorage<{ calls: LlmCall[] }>();
 
-let pendingUsage: { calls: LlmCall[] } | null = null;
-let usageExit: (() => void) | null = null;
-
 export function beginUsageTracking(): void {
-  pendingUsage = { calls: [] };
-  const store = pendingUsage;
-  usageStore.enterWith(store);
-  usageExit = () => { pendingUsage = null; };
+  usageStore.enterWith({ calls: [] });
 }
 
 export function endUsageTracking(): UsageSummary {
-  const calls = pendingUsage?.calls ?? [];
-  if (usageExit) usageExit();
-  usageExit = null;
+  const calls = usageStore.getStore()?.calls ?? [];
   const summary: UsageSummary = {
     deepseekInputTokens: 0,
     deepseekOutputTokens: 0,

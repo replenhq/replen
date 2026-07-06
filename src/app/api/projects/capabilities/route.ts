@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db, schema } from "@/db/client";
 import { and, eq, sql } from "drizzle-orm";
 import { authenticate, corsHeaders } from "../../mcp/_auth";
+import { allowAction, WRITE_LIMIT, WRITE_WINDOW_MS } from "@/lib/rate-limit";
 import { capabilitiesFromDeps, mergeCapabilityTags } from "@/projects/capabilities";
 import { parseTechSummaryDeps } from "@/fetchers/stack-watch/registry";
 import { facetInputsFor, embedFacets } from "@/projects/facets";
@@ -28,6 +29,9 @@ const MAX_REPORT_CHARS = 24_000;
 export async function POST(req: Request) {
   const auth = await authenticate(req);
   if (!auth) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: corsHeaders });
+  if (!allowAction(`capabilities:${auth.userId}`, WRITE_LIMIT, WRITE_WINDOW_MS)) {
+    return NextResponse.json({ error: "rate limit exceeded, slow down" }, { status: 429, headers: corsHeaders });
+  }
 
   let body: Body;
   try {
@@ -42,13 +46,13 @@ export async function POST(req: Request) {
   const agentTags: string[] = [];
   for (const c of body.capabilities) {
     if (typeof c === "string") {
-      const tag = c.trim();
-      if (tag) { agentTags.push(tag); agentSpecs.push({ tag, descriptor: "", modality: inferCapabilityModality(tag), provenance: "grounded" }); }
+      const tag = c.trim().slice(0, 100);
+      if (tag && !looksLikeCodeUnit(tag)) { agentTags.push(tag); agentSpecs.push({ tag, descriptor: "", modality: inferCapabilityModality(tag), provenance: "grounded" }); }
     } else if (c && typeof c === "object" && typeof (c as Record<string, unknown>).tag === "string") {
       const cc = c as Record<string, unknown>;
-      const tag = (cc.tag as string).trim();
-      if (!tag) continue;
-      const descriptor = typeof cc.descriptor === "string" ? cc.descriptor.trim() : "";
+      const tag = (cc.tag as string).trim().slice(0, 100);
+      if (!tag || looksLikeCodeUnit(tag)) continue;
+      const descriptor = typeof cc.descriptor === "string" ? cc.descriptor.trim().slice(0, 500) : "";
       const modality = coerceModalities(cc.modality);
       const paths = Array.isArray(cc.paths)
         ? (cc.paths as unknown[])

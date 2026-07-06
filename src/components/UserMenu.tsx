@@ -3,11 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icons";
 
-export function UserMenu({ email, isAdmin, demoMode }: { email: string; isAdmin: boolean; demoMode?: boolean }) {
+export function UserMenu({ email, isAdmin }: { email: string; isAdmin: boolean }) {
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const initial = email.charAt(0).toUpperCase();
-  const navPrefix = demoMode ? "/demo" : "";
 
   useEffect(() => {
     if (!open) return;
@@ -43,25 +42,19 @@ export function UserMenu({ email, isAdmin, demoMode }: { email: string; isAdmin:
             <span className="avatar" aria-hidden="true">{initial}</span>
             <span className="dropdown-email">{email}</span>
           </div>
-          <a className="dropdown-item" href={`${navPrefix}/projects`} role="menuitem">
+          <a className="dropdown-item" href="/projects" role="menuitem">
             <Icon name="folder" size={16} /> Projects
           </a>
-          <a className="dropdown-item" href={`${navPrefix}/settings`} role="menuitem">
+          <a className="dropdown-item" href="/settings" role="menuitem">
             <Icon name="settings" size={16} /> Settings
           </a>
-          <a className="dropdown-item" href={`${navPrefix}/starred`} role="menuitem">
+          <a className="dropdown-item" href="/starred" role="menuitem">
             <Icon name="star-fill" size={16} /> Starred
           </a>
           <hr className="dropdown-divider" />
-          {demoMode ? (
-            <a className="dropdown-item" href="/" role="menuitem" style={{ color: "var(--amber)", fontWeight: 600 }}>
-              <Icon name="arrow-right" size={16} /> Back to main site
-            </a>
-          ) : (
-            <a className="dropdown-item" href="/api/logout" role="menuitem">
-              <Icon name="logout" size={16} /> Sign out
-            </a>
-          )}
+          <a className="dropdown-item" href="/api/logout" role="menuitem">
+            <Icon name="logout" size={16} /> Sign out
+          </a>
         </div>
       )}
     </div>

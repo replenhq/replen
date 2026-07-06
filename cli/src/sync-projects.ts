@@ -54,6 +54,10 @@ export async function syncDiscoveredProjects({
     await persistRoots(result.scannedRoots);
   }
 
+  const isLocalBase = (() => {
+    try { const h = new URL(base).hostname; return h === "localhost" || h === "127.0.0.1" || h === "::1"; }
+    catch { return false; }
+  })();
   const payload = {
     projects: result.projects.map((p) => ({
       slug: p.slug,
@@ -61,7 +65,7 @@ export async function syncDiscoveredProjects({
       name: p.name,
       tags: p.tags,
       primaryLanguage: p.primaryLanguage ?? undefined,
-      localPath: p.localPath,
+      localPath: isLocalBase ? p.localPath : undefined,
     })),
   };
 

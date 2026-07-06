@@ -514,13 +514,15 @@ export async function GET(req: Request) {
     let matchedProvenance: Provenance | null = null;
     let facetLeadsCentroid = false;
     let candVec: number[] | null = null;
-    if (projectEmbedding) {
+    if (projectEmbedding || probeFacets.length > 0) {
       const candEmbedding = parseStoredEmbedding(c.embedding ?? null);
       candVec = candEmbedding;
       if (candEmbedding && candOn) vecByRepo.set(`${candOn.owner}/${candOn.name}`.toLowerCase(), candEmbedding);
       if (candEmbedding) {
-        const cSim = cosineSimilarity(projectEmbedding, candEmbedding);
-        if (Number.isFinite(cSim)) centroidCos = cSim;
+        if (projectEmbedding) {
+          const cSim = cosineSimilarity(projectEmbedding, candEmbedding);
+          if (Number.isFinite(cSim)) centroidCos = cSim;
+        }
         if (projectDomainAnchor) { const aSim = cosineSimilarity(projectDomainAnchor, candEmbedding); if (Number.isFinite(aSim)) domainAnchorCos = aSim; }
 
         let candModality: Modality[] = [];
@@ -883,7 +885,7 @@ export async function GET(req: Request) {
       });
       const pushed = catalogueOut[catalogueOut.length - 1];
       if (isCopyleft(m.license)) pushed.whyShortlisted += copyleftNote;
-      let cRank = m.cosine + (m.tasteAdj ?? 0) + priorBoost(outcomePriors.source, "catalogue");
+      let cRank = ((m.rankCosine ?? m.cosine) - (m.rankPenalty ?? 0)) + (m.tasteAdj ?? 0) + priorBoost(outcomePriors.source, "catalogue");
       if (isCovered(m.matchedFacet)) cRank -= COVERED_PENALTY;
       if (m.matchedFacet) {
         cRank += priorBoost(outcomePriors.facet, m.matchedFacet);

@@ -24,5 +24,7 @@ scripts/*.local.plist
 
 *.local.md
 
+src/cli/*.local.ts
+
 testbed/
 mcp/mcp-publisher

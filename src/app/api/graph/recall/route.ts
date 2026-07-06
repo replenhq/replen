@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticate, corsHeaders } from "../../mcp/_auth";
+import { allowAction, WRITE_LIMIT, WRITE_WINDOW_MS } from "@/lib/rate-limit";
 import { recall } from "@/graph/recall";
 
 const VALID_VERDICTS = new Set(["adopt", "port", "cherry-pick", "clean-room", "upgrade", "skip", "defer"]);
@@ -7,6 +8,9 @@ const VALID_VERDICTS = new Set(["adopt", "port", "cherry-pick", "clean-room", "u
 export async function POST(req: Request) {
   const auth = await authenticate(req);
   if (!auth) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: corsHeaders });
+  if (!allowAction(`recall:${auth.userId}`, WRITE_LIMIT, WRITE_WINDOW_MS)) {
+    return NextResponse.json({ error: "rate limit exceeded, slow down" }, { status: 429, headers: corsHeaders });
+  }
   let body: { query?: string; verdict?: string; limit?: number } = {};
   try { body = (await req.json()) as typeof body; } catch { }
   const query = typeof body.query === "string" ? body.query.trim() : "";

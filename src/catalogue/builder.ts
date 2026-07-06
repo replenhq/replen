@@ -1,5 +1,6 @@
 import { db, schema } from "../db/client";
-import { eq, isNotNull } from "drizzle-orm";
+import { eq, and, isNotNull } from "drizzle-orm";
+import { isSeedCapability } from "./seed-capabilities";
 import { embed, embedBatch, candidateEmbeddingText, cleanReadmeHead, serialiseEmbedding, facetEmbeddingText } from "../lib/embeddings";
 import { inferRepoShape } from "../fetchers/repo-shape";
 import { looksLikeHype } from "./derive-capabilities";
@@ -106,6 +107,40 @@ export async function refreshCatalogue(labels: string[]): Promise<{ searched: nu
   }
   console.log(`[catalogue] refreshed ${toRefresh.length} capabilit${toRefresh.length === 1 ? "y" : "ies"} → ${upserted} repos upserted`);
   return { searched: toRefresh.length, upserted };
+}
+
+export async function reapUnsharedCapabilities(
+  K = Math.max(2, parseInt(process.env.REPLEN_CATALOGUE_MIN_USERS ?? "2", 10) || 2),
+): Promise<number> {
+  const testUids = await testUserIds();
+  const rows = await db
+    .select({ uid: schema.projectProfiles.userId, summaryJson: schema.projectProfiles.summaryJson })
+    .from(schema.projectProfiles)
+    .where(and(eq(schema.projectProfiles.active, true), eq(schema.projectProfiles.included, true)));
+  const usersByLabel = new Map<string, Set<number>>();
+  for (const p of rows) {
+    if (!p.summaryJson || p.uid == null || testUids.has(p.uid)) continue;
+    let caps: string[] = [];
+    try { caps = (JSON.parse(p.summaryJson) as { capabilityTags?: string[] }).capabilityTags ?? []; } catch { continue; }
+    for (const c of caps) {
+      if (typeof c !== "string") continue;
+      const k = c.toLowerCase();
+      let s = usersByLabel.get(k);
+      if (!s) { s = new Set(); usersByLabel.set(k, s); }
+      s.add(p.uid);
+    }
+  }
+  const cats = await db.select({ label: schema.catalogueCapabilities.label }).from(schema.catalogueCapabilities);
+  let reaped = 0;
+  for (const { label } of cats) {
+    if (isSeedCapability(label)) continue;
+    if ((usersByLabel.get(label.toLowerCase())?.size ?? 0) < K) {
+      await db.delete(schema.catalogueCapabilities).where(eq(schema.catalogueCapabilities.label, label));
+      reaped++;
+    }
+  }
+  if (reaped) console.log(`[catalogue] reaped ${reaped} shared capabilit${reaped === 1 ? "y" : "ies"} that fell below k=${K}`);
+  return reaped;
 }
 
 async function upsertRepo(h: RepoHit, label: string, vector: number[] | null, kind: RepoKind, modality: Modality[], readmeHead: string | null): Promise<void> {
@@ -240,7 +275,14 @@ async function searchGithub(label: string, token: string | undefined): Promise<R
     "x-github-api-version": "2022-11-28",
   };
   if (token) headers.authorization = `Bearer ${token}`;
-  const res = await fetch(url, { headers });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  let res: Response;
+  try {
+    res = await fetch(url, { headers, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const json = (await res.json()) as { items?: Array<Record<string, unknown>> };
   const out: RepoHit[] = [];

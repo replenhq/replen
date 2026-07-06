@@ -1,19 +1,37 @@
 import { eq, and } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { db, schema } from "../db/client";
 
 export type AtlasFile = { path: string; content: string };
 
 const fileSlug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "untitled";
-const capFile = (label: string) => `capabilities/${fileSlug(label)}`;
-const candFile = (fullName: string) => `candidates/${fileSlug(fullName)}`;
-const projFile = (slug: string) => `projects/${fileSlug(slug)}`;
-const themeFile = (name: string) => `themes/${fileSlug(name)}`;
+const shortHash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 6);
 const link = (target: string, display?: string) => display ? `[[${target}|${display}]]` : `[[${target}]]`;
+
+function makeSlugResolver(prefix: string): (raw: string) => string {
+  const takenBy = new Map<string, string>();
+  const assigned = new Map<string, string>();
+  return (raw: string) => {
+    const cached = assigned.get(raw);
+    if (cached) return `${prefix}/${cached}`;
+    const base = fileSlug(raw);
+    const owner = takenBy.get(base);
+    const slug = owner === undefined || owner === raw ? base : `${base}-${shortHash(raw)}`;
+    if (owner === undefined) takenBy.set(base, raw);
+    assigned.set(raw, slug);
+    return `${prefix}/${slug}`;
+  };
+}
 
 type GNode = { id: number; kind: string; nodeKey: string; label: string; data: Record<string, unknown> };
 const j = (s: string | null): Record<string, unknown> => { try { return s ? JSON.parse(s) : {}; } catch { return {}; } };
 
 export async function renderAtlas(userId: number): Promise<AtlasFile[]> {
+  const capFile = makeSlugResolver("capabilities");
+  const candFile = makeSlugResolver("candidates");
+  const projFile = makeSlugResolver("projects");
+  const themeFile = makeSlugResolver("themes");
+
   const rawNodes = await db.select().from(schema.graphNodes).where(eq(schema.graphNodes.userId, userId));
   const rawEdges = await db.select().from(schema.graphEdges).where(eq(schema.graphEdges.userId, userId));
   if (!rawNodes.length) return [];

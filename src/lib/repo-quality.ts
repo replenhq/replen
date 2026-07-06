@@ -26,8 +26,8 @@ export function tallyLatestVerdicts(
   let adoptUsers = 0, portUsers = 0, skipUsers = 0, deferUsers = 0;
   let scoreSum = 0, scoreCount = 0, lastAt = 0;
   for (const v of latest.values()) {
-    if (v.verdict === "adopt") adoptUsers++;
-    else if (v.verdict === "port") portUsers++;
+    if (v.verdict === "adopt" || v.verdict === "upgrade") adoptUsers++;
+    else if (v.verdict === "port" || v.verdict === "cherry-pick" || v.verdict === "clean-room") portUsers++;
     else if (v.verdict === "skip") skipUsers++;
     else if (v.verdict === "defer") deferUsers++;
     if (typeof v.score === "number") { scoreSum += v.score; scoreCount++; }

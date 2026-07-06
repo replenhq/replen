@@ -8,6 +8,16 @@ export const dynamic = "force-dynamic";
 const FREQS = ["off", "weekly", "twiceweekly", "biweekly", "monthly"];
 
 export async function POST(req: Request) {
+  const origin = req.headers.get("origin");
+  if (origin) {
+    const expectedHost = req.headers.get("x-forwarded-host") ?? new URL(req.url).host;
+    let originHost = "";
+    try { originHost = new URL(origin).host; } catch { originHost = "\0"; }
+    if (originHost !== expectedHost) {
+      return new NextResponse("cross-origin request rejected", { status: 403 });
+    }
+  }
+
   const user = await requireUser();
   const form = await req.formData();
 

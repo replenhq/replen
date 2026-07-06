@@ -25,6 +25,7 @@ export type CatalogueMatch = {
   repoShape: string | null;
   cosine: number;
   rankCosine?: number;
+  rankPenalty?: number;
   matchedFacet: string | null;
   matchedProvenance: Provenance | null;
   matchedRepo: string | null;
@@ -124,16 +125,17 @@ export async function catalogueMatches(opts: {
     const centroidCos = projectEmbedding ? cosineSimilarity(projectEmbedding, emb) : NaN;
     const cVal = Number.isFinite(centroidCos) ? centroidCos : -Infinity;
 
+    const repoMod = repoModality(r.modality);
     let bestFacet = -Infinity;
     let bestFacetLabel: string | null = null;
     let bestFacetRepo: string | undefined;
-    let bestFacetModality: Modality[] | undefined;
     let bestFacetProvenance: Provenance | undefined;
     const catFacetCos: number[] = [];
     for (const f of projectFacets) {
+      if (modalitiesDisjoint(f.modality, repoMod)) continue;
       const s = cosineSimilarity(f.vec, emb);
       if (Number.isFinite(s)) catFacetCos.push(s);
-      if (Number.isFinite(s) && s > bestFacet) { bestFacet = s; bestFacetLabel = f.label; bestFacetRepo = f.repo; bestFacetModality = f.modality; bestFacetProvenance = f.provenance; }
+      if (Number.isFinite(s) && s > bestFacet) { bestFacet = s; bestFacetLabel = f.label; bestFacetRepo = f.repo; bestFacetProvenance = f.provenance; }
     }
 
     const cosine = Math.max(cVal, bestFacet);
@@ -144,8 +146,6 @@ export async function catalogueMatches(opts: {
 
     const facetLed = bestFacetLabel !== null && Number.isFinite(bestFacet) && bestFacet >= cVal;
     const matchedFacet = facetLed ? bestFacetLabel : null;
-
-    if (facetLed && modalitiesDisjoint(bestFacetModality, repoModality(r.modality))) continue;
 
     if (matchedFacet) {
       const nf = normLabel(matchedFacet);
@@ -182,10 +182,11 @@ export async function catalogueMatches(opts: {
       const t = cosineSimilarity(tasteVec, emb);
       if (Number.isFinite(t)) tasteAdj = Math.max(0, t) * TASTE_W;
     }
+    const rankPenalty = langPen + commodityPen + infraPen + idfPen(matchedFacet) - provenanceAdj(matchedProvenance ?? undefined);
     out.push({
       fullName: r.fullName, owner: r.owner, name: r.name, description: r.description,
       url: r.url, stars: r.stars, language: r.primaryLanguage, license: r.license,
-      topics, repoShape: r.repoShape, cosine, rankCosine, matchedFacet, matchedProvenance, matchedRepo,
+      topics, repoShape: r.repoShape, cosine, rankCosine, rankPenalty, matchedFacet, matchedProvenance, matchedRepo,
       ageDays, rising: recencyEligible && ageDays != null && ageDays <= RISING_MONTHS * 30,
       tasteAdj, vec: emb,
     });

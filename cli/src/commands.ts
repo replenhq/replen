@@ -521,7 +521,7 @@ async function fetchInventoryStatus(
 
 export async function runAtlas(argv: string[]): Promise<void> {
   const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
-  const { join, dirname } = await import("node:path");
+  const { join, dirname, resolve, sep } = await import("node:path");
   const { homedir } = await import("node:os");
   const cfg = await loadConfigOrExit();
   const dir = getFlag(argv, "--out") ?? join(homedir(), ".replen", "atlas");
@@ -533,8 +533,10 @@ export async function runAtlas(argv: string[]): Promise<void> {
   for (const sub of ["projects", "capabilities", "candidates", "themes"]) {
     try { rmSync(join(dir, sub), { recursive: true, force: true }); } catch { }
   }
+  const root = resolve(dir);
   for (const f of data.files) {
-    const full = join(dir, f.path);
+    const full = resolve(dir, f.path);
+    if (full !== root && !full.startsWith(root + sep)) continue;
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, f.content);
   }

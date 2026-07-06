@@ -3,10 +3,11 @@ import type { NextRequest } from "next/server";
 import { authMiddleware, redirectToLogin } from "next-firebase-auth-edge";
 import { authConfig } from "@/lib/auth/config";
 
-const PUBLIC_PATHS = ["/login", "/api/login", "/api/logout", "/signed-out", "/demo"];
+const PUBLIC_PATHS = ["/login", "/api/login", "/api/logout", "/signed-out"];
 
+const STATIC_ASSET = /\.(css|js|mjs|map|json|txt|xml|ico|svg|png|jpe?g|gif|webp|avif|woff2?|ttf|otf|eot)$/i;
 function isPublic(pathname: string) {
-  if (pathname.startsWith("/_next/") || pathname.includes(".")) return true;
+  if (pathname.startsWith("/_next/") || STATIC_ASSET.test(pathname)) return true;
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"));
 }
 
@@ -71,12 +72,6 @@ export async function middleware(request: NextRequest) {
   const nonce = generateNonce();
   const forwardedHeaders = new Headers(request.headers);
   forwardedHeaders.set("x-nonce", nonce);
-  forwardedHeaders.delete("x-replen-on-demo");
-
-  const isDemoPath = request.nextUrl.pathname === "/demo" || request.nextUrl.pathname.startsWith("/demo/");
-  if (isDemoPath) {
-    forwardedHeaders.set("x-replen-on-demo", "1");
-  }
 
   if (request.nextUrl.pathname.startsWith("/api/sync")) {
     return applySecurityHeaders(NextResponse.next({ request: { headers: forwardedHeaders } }), nonce);
@@ -121,8 +116,6 @@ export async function middleware(request: NextRequest) {
     handleValidToken: async (_tokens, headers) => {
       const merged = new Headers(headers);
       merged.set("x-nonce", nonce);
-      merged.delete("x-replen-on-demo");
-      if (isDemoPath) merged.set("x-replen-on-demo", "1");
       return applySecurityHeaders(NextResponse.next({ request: { headers: merged } }), nonce);
     },
     handleInvalidToken: async () => {

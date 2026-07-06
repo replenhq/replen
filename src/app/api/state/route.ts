@@ -39,6 +39,17 @@ export async function POST(req: Request) {
     );
   }
 
+  if (body.repo !== undefined && !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(body.repo)) {
+    return NextResponse.json({ error: "repo must be 'owner/name' with GitHub-valid characters" }, { status: 400, headers: corsHeaders });
+  }
+  if (body.handoffPrUrl !== undefined &&
+      (typeof body.handoffPrUrl !== "string" || body.handoffPrUrl.length > 500 || !/^https:\/\/[^\s]+$/i.test(body.handoffPrUrl))) {
+    return NextResponse.json({ error: "handoffPrUrl must be an https URL (max 500 chars)" }, { status: 400, headers: corsHeaders });
+  }
+  if (body.userNote !== undefined && (typeof body.userNote !== "string" || body.userNote.length > 2000)) {
+    return NextResponse.json({ error: "userNote must be a string (max 2000 chars)" }, { status: 400, headers: corsHeaders });
+  }
+
   let repoId: number | null = null;
   if (typeof body.repoId === "number") {
     const r = await db.select().from(schema.repos).where(eq(schema.repos.id, body.repoId)).get();
@@ -69,36 +80,10 @@ export async function POST(req: Request) {
 
   const now = new Date();
 
-  const existing = await db
-    .select()
-    .from(schema.userMatchState)
-    .where(and(
-      eq(schema.userMatchState.userId, auth.userId),
-      eq(schema.userMatchState.repoId, repoId!),
-      projectId === null
-        ? sql`${schema.userMatchState.projectId} IS NULL`
-        : eq(schema.userMatchState.projectId, projectId),
-    ))
-    .get();
-
   const isSurfaced = body.status === "surfaced";
-  if (existing) {
-    await db
-      .update(schema.userMatchState)
-      .set({
-        status: body.status,
-        ...(isSurfaced
-          ? {
-              surfacedAt: now,
-              surfacedCount: sql`${schema.userMatchState.surfacedCount} + 1`,
-            }
-          : { actionAt: now }),
-        ...(body.handoffPrUrl !== undefined ? { handoffPrUrl: body.handoffPrUrl } : {}),
-        ...(body.userNote !== undefined ? { userNote: body.userNote } : {}),
-      })
-      .where(eq(schema.userMatchState.id, existing.id));
-  } else {
-    await db.insert(schema.userMatchState).values({
+  await db
+    .insert(schema.userMatchState)
+    .values({
       userId: auth.userId,
       repoId: repoId!,
       projectId,
@@ -108,8 +93,21 @@ export async function POST(req: Request) {
       actionAt: isSurfaced ? null : now,
       handoffPrUrl: body.handoffPrUrl ?? null,
       userNote: body.userNote ?? null,
+    })
+    .onConflictDoUpdate({
+      target: projectId === null
+        ? [schema.userMatchState.userId, schema.userMatchState.repoId]
+        : [schema.userMatchState.userId, schema.userMatchState.repoId, schema.userMatchState.projectId],
+      targetWhere: projectId === null ? sql`${schema.userMatchState.projectId} is null` : undefined,
+      set: {
+        status: body.status,
+        ...(isSurfaced
+          ? { surfacedAt: now, surfacedCount: sql`${schema.userMatchState.surfacedCount} + 1` }
+          : { actionAt: now }),
+        ...(body.handoffPrUrl !== undefined ? { handoffPrUrl: body.handoffPrUrl } : {}),
+        ...(body.userNote !== undefined ? { userNote: body.userNote } : {}),
+      },
     });
-  }
 
   return NextResponse.json({ ok: true, repoId, projectId, status: body.status }, { headers: corsHeaders });
 }

@@ -2,7 +2,7 @@
 
 import { db, schema } from "@/db/client";
 import { eq } from "drizzle-orm";
-import { requireUser } from "@/lib/auth/current-user";
+import { requireWritableUser } from "@/lib/auth/demo-mode";
 import { randomBytes } from "crypto";
 import { hashIngestToken } from "@/lib/crypto";
 import { issueCliAuthCode } from "@/lib/cli-auth-codes";
@@ -12,7 +12,7 @@ export type AuthorizeResult =
   | { ok: false; error: string };
 
 export async function authorizeCli(port: number, state: string): Promise<AuthorizeResult> {
-  const u = await requireUser();
+  const u = await requireWritableUser();
 
   if (!Number.isInteger(port) || port < 1024 || port > 65535) {
     return { ok: false, error: "Invalid port" };

@@ -1,4 +1,5 @@
 import { sqliteTable, text, integer, real, index, uniqueIndex, primaryKey } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 
 export const users = sqliteTable(
   "users",
@@ -133,6 +134,7 @@ export const candidates = sqliteTable(
     uniqSourceItem: uniqueIndex("uniq_source_item_user").on(t.userId, t.source, t.sourceItemId),
     idxGithub: index("idx_candidates_github").on(t.githubUrl),
     idxUser: index("idx_candidates_user").on(t.userId),
+    idxUserFetched: index("idx_candidates_user_fetched").on(t.userId, t.fetchedAt),
   })
 );
 
@@ -245,6 +247,7 @@ export const userMatchState = sqliteTable(
   },
   (t) => ({
     uniqUserRepoProject: uniqueIndex("uniq_user_match_state_repo_project").on(t.userId, t.repoId, t.projectId),
+    uniqUserRepoNullProject: uniqueIndex("uniq_user_match_state_repo_null_project").on(t.userId, t.repoId).where(sql`${t.projectId} is null`),
     idxUserStatus: index("idx_user_match_state_user_status").on(t.userId, t.status),
     idxUserSurfaced: index("idx_user_match_state_surfaced").on(t.userId, t.surfacedAt),
   })

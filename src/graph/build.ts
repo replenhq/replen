@@ -108,6 +108,7 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
       }
       const key = norm(label);
       if (!key) continue;
+      if (looksLikeCodeUnit(label)) continue;
       if (isNoiseFacetLabel(label) || dropNames.has(key)) continue;
       if (provenance === "ambiguous") continue;
       rawFacets.push({ slug: p.slug, key, label, vec: f.vec, modality: f.modality ?? [], provenance, paths: f.paths ?? [] });
@@ -298,6 +299,16 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
       if (capKeys[i] < k) { edges.push({ kind: "ADJACENT_TO", srcKey: nk("capability", capKeys[i]), dstKey: nk("capability", k), weight: cos, data: {} }); capEdges.push({ a: capKeys[i], b: k, w: cos }); }
     }
   }
+  for (let i = 0; i < capKeys.length; i++) {
+    const a = capCentroid.get(capKeys[i])!;
+    for (let j = i + 1; j < capKeys.length; j++) {
+      const cos = cosineSimilarity(a, capCentroid.get(capKeys[j])!);
+      if (Number.isFinite(cos) && cos > ADJ_HI && cos < MERGE_MIN) {
+        edges.push({ kind: "ADJACENT_TO", srcKey: nk("capability", capKeys[i]), dstKey: nk("capability", capKeys[j]), weight: cos, data: { nearDup: true } });
+        capEdges.push({ a: capKeys[i], b: capKeys[j], w: cos });
+      }
+    }
+  }
 
   {
     const capCoocc = new Map<string, number>();
@@ -392,8 +403,18 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
       });
     }
     if (e.matchedFacet) {
-      const capKey = norm(e.matchedFacet);
-      if (capKey && nodes.has(nk("capability", capKey))) edges.push({ kind: "FILLS", srcKey: nk("candidate", candKey), dstKey: nk("capability", capKey), weight: null, data: {} });
+      let facetLabel = e.matchedFacet;
+      const rule = curationByKey.get(norm(facetLabel));
+      let dropped = false;
+      if (rule) {
+        if (rule.action === "delete") dropped = true;
+        else if ((rule.action === "rename" || rule.action === "merge") && rule.target) facetLabel = rule.target;
+      }
+      if (!dropped) {
+        const rawKey = norm(facetLabel);
+        const capKey = capCanon.get(rawKey) ?? rawKey;
+        if (capKey && nodes.has(nk("capability", capKey))) edges.push({ kind: "FILLS", srcKey: nk("candidate", candKey), dstKey: nk("capability", capKey), weight: null, data: {} });
+      }
     }
   }
 
@@ -519,9 +540,11 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
     .filter(([tag, slugs]) => slugs.size >= 2 || crossUserDomain.has(tag))
     .sort((a, b) => (b[1].size - a[1].size) || ((crossUserDomain.get(b[0]) ?? 0) - (crossUserDomain.get(a[0]) ?? 0)))
     .slice(0, DOMAIN_NODE_CAP);
+  const DOMAIN_DISPLAY_MIN = Math.max(5, MIN_DOMAIN_USERS + 3);
   for (const [tag, slugs] of domainNodes) {
     const crossUsers = crossUserDomain.get(tag);
-    addNode({ kind: "domain", nodeKey: tag, label: tag, data: { tag, projectCount: slugs.size, ...(crossUsers ? { crossUserUsers: crossUsers } : {}) } });
+    const displayCount = crossUsers && crossUsers >= DOMAIN_DISPLAY_MIN ? Math.floor(crossUsers / 5) * 5 : undefined;
+    addNode({ kind: "domain", nodeKey: tag, label: tag, data: { tag, projectCount: slugs.size, ...(displayCount ? { crossUserUsers: displayCount } : {}) } });
     for (const slug of slugs) edges.push({ kind: "IN_DOMAIN", srcKey: nk("project", slug), dstKey: nk("domain", tag), weight: null, data: {} });
   }
 
@@ -599,28 +622,29 @@ export async function buildUserGraph(userId: number, opts: { force?: boolean } =
   }
 
   const now = new Date();
-  await db.delete(schema.graphEdges).where(eq(schema.graphEdges.userId, userId));
-  await db.delete(schema.graphNodes).where(eq(schema.graphNodes.userId, userId));
+  const { nodeCount, edgeCount } = await db.transaction(async (tx) => {
+    await tx.delete(schema.graphEdges).where(eq(schema.graphEdges.userId, userId));
+    await tx.delete(schema.graphNodes).where(eq(schema.graphNodes.userId, userId));
 
-  const keyToId = new Map<string, number>();
-  for (const n of nodes.values()) {
-    const ins = await db.insert(schema.graphNodes)
-      .values({ userId, kind: n.kind, nodeKey: n.nodeKey, label: n.label, data: JSON.stringify(n.data), updatedAt: now })
-      .returning({ id: schema.graphNodes.id }).get();
-    keyToId.set(nk(n.kind, n.nodeKey), ins.id);
-  }
-  let edgeCount = 0;
-  for (const e of edges) {
-    const src = keyToId.get(e.srcKey); const dst = keyToId.get(e.dstKey);
-    if (src == null || dst == null) continue;
-    await db.insert(schema.graphEdges).values({ userId, kind: e.kind, srcId: src, dstId: dst, weight: e.weight, data: JSON.stringify(e.data), updatedAt: now });
-    edgeCount++;
-  }
-
-  const nodeCount = keyToId.size;
-  await db.insert(schema.userGraphMeta)
-    .values({ userId, contentHash: hash, nodeCount, edgeCount, builtAt: now })
-    .onConflictDoUpdate({ target: schema.userGraphMeta.userId, set: { contentHash: hash, nodeCount, edgeCount, builtAt: now } });
+    const keyToId = new Map<string, number>();
+    for (const n of nodes.values()) {
+      const ins = await tx.insert(schema.graphNodes)
+        .values({ userId, kind: n.kind, nodeKey: n.nodeKey, label: n.label, data: JSON.stringify(n.data), updatedAt: now })
+        .returning({ id: schema.graphNodes.id }).get();
+      keyToId.set(nk(n.kind, n.nodeKey), ins.id);
+    }
+    let ec = 0;
+    for (const e of edges) {
+      const src = keyToId.get(e.srcKey); const dst = keyToId.get(e.dstKey);
+      if (src == null || dst == null) continue;
+      await tx.insert(schema.graphEdges).values({ userId, kind: e.kind, srcId: src, dstId: dst, weight: e.weight, data: JSON.stringify(e.data), updatedAt: now });
+      ec++;
+    }
+    await tx.insert(schema.userGraphMeta)
+      .values({ userId, contentHash: hash, nodeCount: keyToId.size, edgeCount: ec, builtAt: now })
+      .onConflictDoUpdate({ target: schema.userGraphMeta.userId, set: { contentHash: hash, nodeCount: keyToId.size, edgeCount: ec, builtAt: now } });
+    return { nodeCount: keyToId.size, edgeCount: ec };
+  });
 
   return { built: true, nodeCount, edgeCount, hash, reason: opts.force ? "forced" : "changed" };
 }

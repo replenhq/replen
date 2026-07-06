@@ -1,6 +1,8 @@
 import cron from "node-cron";
 import { runPipeline } from "./run-once";
 import { archiveOldHiddenForAllUsers } from "./aging";
+import { prunePipelineEvents, pruneOldCandidates } from "./events";
+import { reapUnsharedCapabilities } from "../catalogue/builder";
 import { runPricingScrape } from "../pricing/scrape";
 import { runAnnouncementScrape } from "../announcements/scrape";
 import { runEolSync } from "../announcements/deadlines";
@@ -15,20 +17,35 @@ const briefSchedule = process.env.REPLEN_BRIEF_CRON ?? "0 7 * * 1,4";
 
 console.log(`[cron] scheduled: pipeline=${schedule}  aging=${agingSchedule}  pricing=${pricingSchedule}  announce=${announceSchedule}  brief=${briefSchedule}`);
 
-cron.schedule(schedule, async () => {
-  console.log("[cron] tick - running pipeline");
+let pipelineRunning = false;
+async function runPipelineGuarded(trigger: string): Promise<void> {
+  if (pipelineRunning) {
+    console.warn(`[cron] pipeline still running; skipping ${trigger}`);
+    return;
+  }
+  pipelineRunning = true;
   try {
     await runPipeline();
   } catch (e) {
-    console.error("[cron] pipeline error", e);
+    console.error(`[cron] pipeline error (${trigger})`, e);
+  } finally {
+    pipelineRunning = false;
   }
+}
+
+cron.schedule(schedule, async () => {
+  console.log("[cron] tick - running pipeline");
+  await runPipelineGuarded("cron tick");
 });
 
 cron.schedule(agingSchedule, async () => {
   console.log("[cron] tick - archive aging hidden matches");
   try {
     const result = await archiveOldHiddenForAllUsers(90);
-    console.log(`[cron] aging done: ${result.archived} archived across ${result.users} users`);
+    const prunedEvents = await prunePipelineEvents(30);
+    const prunedCandidates = await pruneOldCandidates();
+    const reapedCaps = await reapUnsharedCapabilities();
+    console.log(`[cron] aging done: ${result.archived} archived across ${result.users} users; pruned ${prunedEvents} old pipeline events, ${prunedCandidates} old candidates, reaped ${reapedCaps} unshared capabilities`);
   } catch (e) {
     console.error("[cron] aging error", e);
   }
@@ -72,7 +89,7 @@ cron.schedule(briefSchedule, async () => {
 });
 
 if (process.env.RUN_ON_BOOT === "1") {
-  runPipeline().catch((e) => console.error("[boot] pipeline error", e));
+  void runPipelineGuarded("boot");
 }
 
 setInterval(() => {}, 1 << 30);

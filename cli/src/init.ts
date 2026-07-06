@@ -15,11 +15,11 @@ function pickPort(): number {
 }
 
 function openBrowser(url: string): void {
-  const cmd =
-    platform() === "darwin" ? "open"
-    : platform() === "win32" ? "start"
-    : "xdg-open";
-  const proc = spawn(cmd, [url], { stdio: "ignore", detached: true });
+  const [cmd, args] =
+    platform() === "darwin" ? ["open", [url]] as [string, string[]]
+    : platform() === "win32" ? ["cmd", ["/c", "start", "", url]] as [string, string[]]
+    : ["xdg-open", [url]] as [string, string[]];
+  const proc = spawn(cmd, args, { stdio: "ignore", detached: true });
   proc.on("error", () => {
   });
   proc.unref();
@@ -118,11 +118,12 @@ export async function runInit(): Promise<void> {
   console.log("  (Waiting for browser callback on http://127.0.0.1:" + port + "…)");
   console.log("");
 
+  const cbPromise = waitForCallback(port, state);
   openBrowser(authUrl);
 
   let cb: CallbackResult;
   try {
-    cb = await waitForCallback(port, state);
+    cb = await cbPromise;
   } catch (e: unknown) {
     console.error("  ✗ " + ((e as Error)?.message ?? String(e)));
     process.exit(1);

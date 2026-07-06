@@ -1,13 +1,11 @@
 import "./globals.css";
 import type { ReactNode } from "react";
-import { headers } from "next/headers";
 import { db, schema } from "@/db/client";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { KeyboardShortcuts } from "@/components/KeyboardShortcuts";
 import { IconSprite, Icon } from "@/components/Icons";
 import { UserMenu } from "@/components/UserMenu";
-import { getDemoUser, isDemoUser } from "@/lib/auth/demo-mode";
 
 export const metadata = { title: "Replen" };
 export const viewport = { width: "device-width", initialScale: 1 };
@@ -61,11 +59,7 @@ function Wordmark() {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const hdrs = await headers();
-  const onDemo = hdrs.get("x-replen-on-demo") === "1";
-  const user = onDemo
-    ? await getDemoUser().catch(() => null)
-    : await getCurrentUser().catch(() => null);
+  const user = await getCurrentUser().catch(() => null);
   const isActive = user?.status === "active";
 
   let starredCount = 0;
@@ -86,37 +80,17 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     starredAwaitingHandoff = Number(counts?.awaiting ?? 0);
   }
 
-  const demoMode = onDemo;
-  const navPrefix = demoMode ? "/demo" : "";
-  const homeHref = demoMode ? "/demo" : "/";
-  void isDemoUser;
-
   return (
     <html lang="en">
       <body>
         <IconSprite />
-        {demoMode && (
-          <div role="status" className="demo-banner">
-            <span>
-              <strong>Demo</strong> &middot; You&rsquo;re browsing a seeded read-only snapshot. Star / hide / refresh are visual-only.
-            </span>
-            <span className="demo-banner-ctas">
-              <a href="/" className="demo-banner-cta">
-                &larr; Back to main site
-              </a>
-              <a href="/login" className="demo-banner-cta">
-                Sign up to use on your repos &rarr;
-              </a>
-            </span>
-          </div>
-        )}
         {user && isActive && (
           <header>
-            <a href={homeHref} style={{ background: "transparent", marginRight: 14, padding: 0 }}>
+            <a href="/" style={{ background: "transparent", marginRight: 14, padding: 0 }}>
               <Wordmark />
             </a>
             {starredCount > 0 && (
-              <a className="counter" href={`${navPrefix}/starred`} title={`${starredCount} starred · ${starredAwaitingHandoff} awaiting handoff`}>
+              <a className="counter" href="/starred" title={`${starredCount} starred · ${starredAwaitingHandoff} awaiting handoff`}>
                 <Icon name="star-fill" size={13} />
                 {starredCount}
                 {starredAwaitingHandoff > 0 && (
@@ -128,15 +102,15 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                 )}
               </a>
             )}
-            <a className="counter" href={`${navPrefix}/atlas`} title="Your Atlas — the graph of your dev world">
+            <a className="counter" href="/atlas" title="Your Atlas — the graph of your dev world">
               <Icon name="graph" size={13} />
               Atlas
             </a>
-            <a className="counter" href={`${navPrefix}/queue`} title="Queued work — items waiting for a coding session">
+            <a className="counter" href="/queue" title="Queued work — items waiting for a coding session">
               Queue
             </a>
             <div className="spacer" />
-            <UserMenu email={user.email} isAdmin={user.role === "admin"} demoMode={isDemoUser(user)} />
+            <UserMenu email={user.email} isAdmin={user.role === "admin"} />
           </header>
         )}
         {user && !isActive && (
@@ -145,7 +119,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               <Wordmark />
             </span>
             <div className="spacer" />
-            <UserMenu email={user.email} isAdmin={false} demoMode={isDemoUser(user)} />
+            <UserMenu email={user.email} isAdmin={false} />
           </header>
         )}
         <main>{children}</main>

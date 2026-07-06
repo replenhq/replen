@@ -29,7 +29,8 @@ export async function getSourceQualityWeights(userId: number): Promise<Map<strin
     if (!r.kind) continue;
     const g = Number(r.good ?? 0);
     const b = Number(r.bad ?? 0);
-    const raw = (g + 1) / (b + 1);
+    const PRIOR = 2;
+    const raw = (g + PRIOR) / (b + PRIOR);
     weights.set(r.kind, Math.max(0.25, Math.min(2.0, raw)));
   }
   return weights;

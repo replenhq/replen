@@ -73,15 +73,24 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
         console.warn(`[auth] refusing self-serve signup for ${email}: email not yet verified`);
         return null;
       }
-      const cap = parseInt(process.env.REPLEN_DAILY_SIGNUP_CAP ?? "50", 10);
+      const cap = parseInt(process.env.REPLEN_DAILY_SIGNUP_CAP ?? "500", 10);
+      const perDomainCap = parseInt(process.env.REPLEN_DAILY_SIGNUP_CAP_PER_DOMAIN ?? "50", 10);
       const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
       const recent = await db
-        .select({ id: schema.users.id })
+        .select({ email: schema.users.email })
         .from(schema.users)
         .where(gte(schema.users.createdAt, oneDayAgo));
       if (recent.length >= cap) {
-        console.warn(`[auth] daily signup cap (${cap}) hit; refusing ${email}`);
+        console.warn(`[auth] global daily signup backstop (${cap}) hit; refusing ${email}`);
         return null;
+      }
+      const domain = email.split("@")[1] ?? "";
+      if (domain) {
+        const sameDomain = recent.filter((r) => (r.email.split("@")[1] ?? "").toLowerCase() === domain).length;
+        if (sameDomain >= perDomainCap) {
+          console.warn(`[auth] per-domain daily signup cap (${perDomainCap}) hit for @${domain}; refusing ${email}`);
+          return null;
+        }
       }
     }
     await db
