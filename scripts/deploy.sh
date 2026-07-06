@@ -9,6 +9,7 @@ NGINX_SITE="${DEPLOY_NGINX_SITE:-replen.conf}"
 NGINX_TEMPLATE="${DEPLOY_NGINX_TEMPLATE:-nginx-replen.conf}"
 NGINX_DOMAIN="${DEPLOY_NGINX_DOMAIN:-}"
 LOG_DIR="${DEPLOY_LOG_DIR:-/var/log/replen}"
+SKIP_NGINX="${DEPLOY_SKIP_NGINX:-}"
 
 WEB_SVC="${SERVICE_PREFIX}.service"
 CRON_SVC="${SERVICE_PREFIX}-cron.service"
@@ -30,11 +31,15 @@ ssh "$REMOTE" "cd $REMOTE_DIR && npm install --no-audit --no-fund && npm run db:
 echo "[4/6] installing systemd units"
 ssh "$REMOTE" "sudo cp $REMOTE_DIR/scripts/$WEB_SVC /etc/systemd/system/$WEB_SVC && sudo cp $REMOTE_DIR/scripts/$CRON_SVC /etc/systemd/system/$CRON_SVC && sudo systemctl daemon-reload"
 
-echo "[5/6] installing nginx site"
-if [ -n "$NGINX_DOMAIN" ]; then
-  ssh "$REMOTE" "sudo sed 's|\$YOUR_DOMAIN|$NGINX_DOMAIN|g' $REMOTE_DIR/scripts/$NGINX_TEMPLATE | sudo tee /etc/nginx/sites-available/$NGINX_SITE > /dev/null && sudo ln -sf /etc/nginx/sites-available/$NGINX_SITE /etc/nginx/sites-enabled/$NGINX_SITE && sudo nginx -t && sudo systemctl reload nginx"
+if [ -n "$SKIP_NGINX" ]; then
+  echo "[5/6] skipping nginx (DEPLOY_SKIP_NGINX set - host-managed proxy/tunnel)"
 else
-  ssh "$REMOTE" "sudo cp $REMOTE_DIR/scripts/$NGINX_TEMPLATE /etc/nginx/sites-available/$NGINX_SITE && sudo ln -sf /etc/nginx/sites-available/$NGINX_SITE /etc/nginx/sites-enabled/$NGINX_SITE && sudo nginx -t && sudo systemctl reload nginx"
+  echo "[5/6] installing nginx site"
+  if [ -n "$NGINX_DOMAIN" ]; then
+    ssh "$REMOTE" "sudo sed 's|\$YOUR_DOMAIN|$NGINX_DOMAIN|g' $REMOTE_DIR/scripts/$NGINX_TEMPLATE | sudo tee /etc/nginx/sites-available/$NGINX_SITE > /dev/null && sudo ln -sf /etc/nginx/sites-available/$NGINX_SITE /etc/nginx/sites-enabled/$NGINX_SITE && sudo nginx -t && sudo systemctl reload nginx"
+  else
+    ssh "$REMOTE" "sudo cp $REMOTE_DIR/scripts/$NGINX_TEMPLATE /etc/nginx/sites-available/$NGINX_SITE && sudo ln -sf /etc/nginx/sites-available/$NGINX_SITE /etc/nginx/sites-enabled/$NGINX_SITE && sudo nginx -t && sudo systemctl reload nginx"
+  fi
 fi
 
 echo "[6/6] enabling + restarting services"
