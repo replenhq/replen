@@ -40,6 +40,11 @@ function clipDesc(desc: string, max: number): string {
   return `"${clipped}"`;
 }
 
+function cleanFeedTitle(v: unknown): string | null {
+  const t = asString(v);
+  return t === null ? null : asString(sanitizeForMarkdown(t).replace(/\s+/g, " ").trim());
+}
+
 export async function GET(req: Request) {
   const auth = await authenticate(req);
   if (!auth) {
@@ -161,8 +166,27 @@ export async function GET(req: Request) {
           .where(eq(schema.userMatchState.userId, auth.userId))
           .limit(1);
     const firstRun = priorRows.length === 0;
-    days = firstRun ? FIRSTRUN_DAYS : STEADY_DAYS;
-    windowReason = firstRun ? (scopedProjectId ? "first-run-project" : "first-run") : "steady";
+    if (firstRun) {
+      days = FIRSTRUN_DAYS;
+      windowReason = scopedProjectId ? "first-run-project" : "first-run";
+    } else if (scopedProjectId && scopedProject?.lastQueriedAt) {
+      const gapDays = Math.ceil((Date.now() - scopedProject.lastQueriedAt.getTime()) / 86_400_000);
+      days = Math.min(FIRSTRUN_DAYS, Math.max(STEADY_DAYS, gapDays));
+      windowReason = days > STEADY_DAYS ? "since-last-open" : "steady";
+    } else {
+      days = STEADY_DAYS;
+      windowReason = "steady";
+    }
+  }
+
+  if (scopedProjectId) {
+    await db
+      .update(schema.projectProfiles)
+      .set({ lastQueriedAt: new Date() })
+      .where(and(
+        eq(schema.projectProfiles.id, scopedProjectId),
+        eq(schema.projectProfiles.userId, auth.userId),
+      ));
   }
 
   let userTagSet = new Set<string>();
@@ -756,7 +780,7 @@ export async function GET(req: Request) {
       candidateId: c.id,
       repoId,
       repo: on ? `${on.owner}/${on.name}` : (asString(raw?.specName) ?? asString(raw?.vendor) ?? asString(raw?.depName) ?? c.source),
-      title: asString(c.title) ?? (on ? `${on.owner}/${on.name}` : c.source),
+      title: cleanFeedTitle(c.title) ?? (on ? `${on.owner}/${on.name}` : c.source),
       url: c.url,
       description: asString(raw?.notes) ?? asString(raw?.summary) ?? null,
       stars: null,

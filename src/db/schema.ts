@@ -223,6 +223,7 @@ export const projectProfiles = sqliteTable(
     embeddingGeneratedAt: integer("embedding_generated_at", { mode: "timestamp" }),
     facetEmbeddings: text("facet_embeddings"),
     domainAnchor: text("domain_anchor"),
+    lastQueriedAt: integer("last_queried_at", { mode: "timestamp" }),
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
   (t) => ({
