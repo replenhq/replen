@@ -159,7 +159,7 @@ export const repos = sqliteTable(
     lastSeenAt: integer("last_seen_at", { mode: "timestamp" }).notNull(),
   },
   (t) => ({
-    uniqRepo: uniqueIndex("uniq_repo").on(t.owner, t.name),
+    uniqRepoCi: uniqueIndex("uniq_repo_ci").on(sql`lower(${t.owner})`, sql`lower(${t.name})`),
   })
 );
 

@@ -1,11 +1,14 @@
-import { and, eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
+
+export const repoCiMatch = (owner: string, name: string) =>
+  sql`lower(${schema.repos.owner}) = lower(${owner}) and lower(${schema.repos.name}) = lower(${name})`;
 
 export async function resolveOrCreateRepoId(owner: string, name: string): Promise<number> {
   const existing = await db
     .select({ id: schema.repos.id })
     .from(schema.repos)
-    .where(and(eq(schema.repos.owner, owner), eq(schema.repos.name, name)))
+    .where(repoCiMatch(owner, name))
     .get();
   if (existing) return existing.id;
 
@@ -26,7 +29,7 @@ export async function resolveOrCreateRepoId(owner: string, name: string): Promis
       primaryLanguage: cat?.primaryLanguage ?? null,
       firstSeenAt: now, lastSeenAt: now,
     })
-    .onConflictDoNothing({ target: [schema.repos.owner, schema.repos.name] })
+    .onConflictDoNothing()
     .returning({ id: schema.repos.id })
     .get();
   if (inserted?.id) return inserted.id;
@@ -34,7 +37,7 @@ export async function resolveOrCreateRepoId(owner: string, name: string): Promis
   const row = await db
     .select({ id: schema.repos.id })
     .from(schema.repos)
-    .where(and(eq(schema.repos.owner, owner), eq(schema.repos.name, name)))
+    .where(repoCiMatch(owner, name))
     .get();
   if (!row) throw new Error(`could not resolve repo ${owner}/${name}`);
   return row.id;

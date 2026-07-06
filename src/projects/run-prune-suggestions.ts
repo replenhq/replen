@@ -1,5 +1,6 @@
 import { db, schema } from "../db/client";
 import { and, eq } from "drizzle-orm";
+import { repoCiMatch } from "../lib/resolve-repo";
 import { recordEvent } from "../scheduler/events";
 import { parseManifests } from "./manifest-parser";
 import { fetchFile, GitHubApiError } from "../github/repo-content";
@@ -215,7 +216,7 @@ async function ensureRepoRow(owner: string, name: string, health: UpstreamHealth
   const existing = await db
     .select({ id: schema.repos.id })
     .from(schema.repos)
-    .where(and(eq(schema.repos.owner, owner), eq(schema.repos.name, name)))
+    .where(repoCiMatch(owner, name))
     .get();
   if (existing) return existing.id;
 
@@ -232,6 +233,15 @@ async function ensureRepoRow(owner: string, name: string, health: UpstreamHealth
       firstSeenAt: now,
       lastSeenAt: now,
     })
-    .returning({ id: schema.repos.id });
-  return inserted[0].id;
+    .onConflictDoNothing()
+    .returning({ id: schema.repos.id })
+    .get();
+  if (inserted?.id) return inserted.id;
+  const row = await db
+    .select({ id: schema.repos.id })
+    .from(schema.repos)
+    .where(repoCiMatch(owner, name))
+    .get();
+  if (!row) throw new Error(`could not ensure repo ${owner}/${name}`);
+  return row.id;
 }
