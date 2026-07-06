@@ -397,7 +397,12 @@ function writeAtomic(path: string, content: string): void {
 function backupIfExists(path: string): void {
   if (!existsSync(path)) return;
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
-  writeFileSync(`${path}.bak.${ts}`, readFileSync(path));
+  const backup = `${path}.bak.${ts}`;
+  writeFileSync(backup, readFileSync(path), { mode: 0o600 });
+  try {
+    chmodSync(backup, 0o600);
+  } catch {
+  }
 }
 
 function banner(opts: Opts): void {

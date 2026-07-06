@@ -28,3 +28,5 @@ src/cli/*.local.ts
 
 testbed/
 mcp/mcp-publisher
+
+__pycache__/
