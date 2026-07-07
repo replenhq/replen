@@ -6,6 +6,7 @@ import { registerTools } from "./server.js";
 import { runSetup } from "./setup.js";
 import { detectCurrentRepo } from "./repo-detect.js";
 import { refreshAtlasVaultInBackground } from "./atlas-sync.js";
+import { autoRegisterCwdRepoInBackground } from "./auto-register.js";
 
 async function main() {
   if (process.argv[2] === "setup") {
@@ -74,6 +75,8 @@ Commands:
   );
 
   refreshAtlasVaultInBackground(cfg);
+
+  autoRegisterCwdRepoInBackground(cfg);
 }
 
 main().catch((e) => {
