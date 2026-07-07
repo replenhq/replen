@@ -21,6 +21,7 @@ import { loadModalitySuppressions, loadTriageContext, loadDeferRechecks, normFac
 import { suggestUpgrades, suggestPracticeTransfer, coveredCapabilities } from "@/lib/keystone";
 import { computeLeaps, type Leap } from "@/graph/leaps";
 import { pricingPs, pricingUserTokens } from "@/pricing/surface";
+import { declaredToolTokens } from "@/lib/detect-tokens";
 import { announcementPs } from "@/announcements/surface";
 import { deadlinePs } from "@/announcements/deadlines";
 import { alternativesFor, type Alternative } from "@/lib/alternatives";
@@ -994,7 +995,10 @@ export async function GET(req: Request) {
     }
     return [...stake, ...picked];
   };
-  const candidatesOut = mmrReorder(candidatesPreMmr).slice(0, limit);
+  const FIRSTRUN_SURFACE_LIMIT = Math.min(50, Math.max(1, parseInt(process.env.REPLEN_FIRSTRUN_SURFACE_LIMIT ?? "5", 10) || 5));
+  const isFirstRunSurface = windowReason === "first-run-project" || windowReason === "first-run";
+  const effectiveLimit = isFirstRunSurface ? Math.min(limit, FIRSTRUN_SURFACE_LIMIT) : limit;
+  const candidatesOut = mmrReorder(candidatesPreMmr).slice(0, effectiveLimit);
 
   if (scopedProject && applyFloor && probeFacets.length >= MIN_FACETS_FOR_CATALOGUE && ADJ_MAX > 0 && candidatesOut.length < ADJ_SHOW_BELOW) {
     const ownedCaps = new Set(projectFacets.map((f) => f.label.toLowerCase()));
@@ -1250,9 +1254,10 @@ export async function GET(req: Request) {
   if (scopedProject) {
     try {
       const userTokens = pricingUserTokens(productDeps, userTagSet);
+      const declaredTokens = declaredToolTokens(productDeps, userTagSet);
       const [pricing, announcement, deadline] = await Promise.all([
         pricingPs(auth.userId, userTokens),
-        announcementPs(auth.userId, userTokens),
+        announcementPs(auth.userId, userTokens, declaredTokens),
         deadlinePs(auth.userId, userTokens),
       ]);
       let capTags: string[] = [];

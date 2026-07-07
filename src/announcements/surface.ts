@@ -17,7 +17,7 @@ const TITLE_MATCH_BLOCKLIST = new Set([
 
 export type AnnouncementPs = { eventId: number; line: string; severity: Severity; critical: boolean; token: string | null };
 
-export async function announcementPs(userId: number, userTokens: Set<string>): Promise<AnnouncementPs | null> {
+export async function announcementPs(userId: number, userTokens: Set<string>, declaredTokens: Set<string>): Promise<AnnouncementPs | null> {
   if (userTokens.size === 0) return null;
   const since = new Date(Date.now() - SURFACE_WINDOW_DAYS * 24 * 3600 * 1000);
   const events = await db
@@ -57,7 +57,9 @@ export async function announcementPs(userId: number, userTokens: Set<string>): P
       if (AGGREGATOR_CATEGORY.test(e.category ?? "")) {
         if (SEVERITY_ORDER[e.severity as Severity] < SEVERITY_ORDER.High) return false;
         const title = ` ${e.title.toLowerCase()} `;
-        return titleTokens.some((t) => new RegExp(`\\b${t.replace(/[^a-z0-9]/g, "\\$&")}\\b`, "i").test(title));
+        return titleTokens.some((t) =>
+          declaredTokens.has(t) &&
+          new RegExp(`\\b${t.replace(/[^a-z0-9]/g, "\\$&")}\\b`, "i").test(title));
       }
       let toks: string[] = [];
       try { toks = JSON.parse(e.detectTokens ?? "[]"); } catch { }

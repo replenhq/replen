@@ -32,11 +32,16 @@ export function diffPricing(
       const cap = c.plan.charAt(0).toUpperCase() + c.plan.slice(1);
       const added = c.to.filter((x) => !c.from.includes(x));
       const removed = c.from.filter((x) => !c.to.includes(x));
-      if (removed.length === 1 && added.length === 1) return `${cap}: ${removed[0]} → ${added[0]}`;
+      if (removed.length === 1 && added.length === 1) {
+        const isZero = (s: string) => /^\$?0(\.0+)?\s*(\/|$)/.test(s.trim());
+        if (!isZero(removed[0]) && isZero(added[0])) return "";
+        return `${cap}: ${removed[0]} → ${added[0]}`;
+      }
       if (!removed.length && added.length) return `${cap}: now ${added.slice(0, 3).join(" / ")}`;
       if (!added.length && removed.length) return `${cap}: ${removed.slice(0, 3).join(" / ")} removed`;
       return `${cap}: ${removed.slice(0, 3).join("/")} → ${added.slice(0, 3).join("/")}`;
-    });
+    }).filter((b) => b);
+    if (bits.length === 0) return null;
     return { summary: bits.join("; ").slice(0, 200), plan: changed.length === 1 ? changed[0].plan : null };
   }
   if (changed.length > 3) {

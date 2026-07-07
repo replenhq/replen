@@ -52,3 +52,19 @@ export function userToolTokens(deps: Iterable<string>, tags: Iterable<string>): 
   }
   return tokens;
 }
+
+export function declaredToolTokens(deps: Iterable<string>, tags: Iterable<string>): Set<string> {
+  const tokens = new Set<string>();
+  for (const t of tags) {
+    const tl = String(t).toLowerCase();
+    if (tl) tokens.add(tl);
+  }
+  for (const d of deps) {
+    const dl = String(d).toLowerCase();
+    if (!dl) continue;
+    tokens.add(dl);
+    const scoped = dl.match(/^@([^/]+)\//);
+    if (scoped) tokens.add(scoped[1]);
+  }
+  return tokens;
+}
