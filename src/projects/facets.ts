@@ -10,6 +10,8 @@ import { inferCapabilityModality, type CapabilitySpec, type Modality, type Prove
 
 export type FacetInput = { label: string; text: string; modality: Modality[]; provenance: Provenance; paths?: string[] };
 
+const FACET_MECHANISM = process.env.REPLEN_FACET_MECHANISM === "1";
+
 export function facetInputsFor(input: {
   capabilities?: CapabilitySpec[] | null;
   capabilityTags?: string[] | null;
@@ -43,7 +45,8 @@ export function facetInputsFor(input: {
     const descriptor = spec?.descriptor && spec.descriptor.trim() !== l ? spec.descriptor : null;
     const modality = spec?.modality?.length ? spec.modality : inferCapabilityModality(l, descriptor);
     const provenance: Provenance = spec?.provenance ?? (descriptor ? "grounded" : "inferred");
-    inputs.push({ label: l, text: facetEmbeddingText(l, descriptor, domainContext), modality, provenance, paths: spec?.paths?.length ? spec.paths : undefined });
+    const mechanism = FACET_MECHANISM && spec?.mechanism?.trim() ? spec.mechanism : null;
+    inputs.push({ label: l, text: facetEmbeddingText(l, descriptor, domainContext, mechanism), modality, provenance, paths: spec?.paths?.length ? spec.paths : undefined });
   }
   const hash = facetSetHash(inputs.map((f) => `${f.label}::${f.text}::${f.modality.join(",")}::${f.provenance}`));
   return { hash, inputs };

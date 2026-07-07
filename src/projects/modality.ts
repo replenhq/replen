@@ -22,12 +22,20 @@ export function coerceProvenance(raw: unknown): Provenance | null {
   return typeof raw === "string" && ALL_PROVENANCE.has(raw as Provenance) ? (raw as Provenance) : null;
 }
 
+export type Maturity = "hand-rolled" | "library-backed" | "mixed";
+export const ALL_MATURITY: ReadonlySet<Maturity> = new Set<Maturity>(["hand-rolled", "library-backed", "mixed"]);
+export function coerceMaturity(raw: unknown): Maturity | null {
+  return typeof raw === "string" && ALL_MATURITY.has(raw as Maturity) ? (raw as Maturity) : null;
+}
+
 export type CapabilitySpec = {
   tag: string;
   descriptor: string;
   modality: Modality[];
   provenance?: Provenance;
   paths?: string[];
+  mechanism?: string;
+  maturity?: Maturity;
 };
 
 export function coerceModalities(raw: unknown): Modality[] {

@@ -1,9 +1,9 @@
 import { chatCompletion, triageModel } from "../analyzer/llm";
 import { capabilitiesFromDeps, mergeCapabilityTags } from "./capabilities";
 import { parseTechSummaryDeps } from "../fetchers/stack-watch/registry";
-import { coerceModalities, inferCapabilityModality, type CapabilitySpec } from "./modality";
+import { coerceModalities, coerceMaturity, inferCapabilityModality, type CapabilitySpec } from "./modality";
 
-export const PROMPT_VERSION = "6";
+export const PROMPT_VERSION = "7";
 
 export const STALENESS_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -145,6 +145,20 @@ Rules:
       "geospatial","graph","3d","code","network"]. Use [] only if genuinely
       none apply. A satellite-imagery segmenter is ["image","geospatial"]; a
       telemetry detector is ["timeseries"]; a recsys is ["tabular"].
+    - "mechanism": one grounded phrase for HOW this is implemented — the execution
+      approach, data-flow, or algorithm the code ACTUALLY uses. This is distinct
+      from "descriptor" (WHAT it does): mechanism is HOW. Examples: "price-time
+      priority order book in a hand-written binary heap", "change-data-capture via
+      Postgres logical replication slots", "regex + cheerio DOM extraction, no
+      headless browser". Read it from the imports and the code, not marketing.
+      Omit if the docs/code genuinely don't reveal it.
+    - "maturity": how the capability is built, from EXACTLY: "hand-rolled"
+      (implemented from scratch — a from-scratch parser, an in-house queue: a
+      REPLACEMENT opportunity), "library-backed" (delegated to a mature library —
+      already solved), or "mixed" (partly both). Judge from the imports: code that
+      calls a well-known library for the job is "library-backed"; a from-scratch
+      implementation is "hand-rolled". Omit if genuinely unclear. This is the key
+      signal for whether a candidate could make the capability better.
 
 Output JSON only. No prose before or after. Schema:
 {
@@ -152,7 +166,7 @@ Output JSON only. No prose before or after. Schema:
   "keyCapabilities": ["3-8 short noun phrases"],
   "capabilityTags": ["3-10 short GitHub-searchable tech capability terms"],
   "capabilities": [
-    { "tag": "...", "descriptor": "grounded one-liner", "modality": ["image", ...] }
+    { "tag": "...", "descriptor": "grounded one-liner", "mechanism": "how it's implemented (optional)", "maturity": "hand-rolled" | "library-backed" | "mixed", "modality": ["image", ...] }
   ],
   "currentTech": { "web": "...", "scraping": "...", ... },
   "outcomeGoals": [
@@ -208,7 +222,9 @@ function coerceSummary(raw: unknown, model: string, sourceFiles: string[]): Proj
             if (!tag) return null;
             const descriptor = typeof cc.descriptor === "string" ? cc.descriptor.trim() : "";
             const modality = coerceModalities(cc.modality);
-            return { tag, descriptor, modality: modality.length ? modality : inferCapabilityModality(tag, descriptor), provenance: "inferred" } as CapabilitySpec;
+            const mechanism = typeof cc.mechanism === "string" && cc.mechanism.trim() ? cc.mechanism.trim().slice(0, 500) : undefined;
+            const maturity = coerceMaturity(cc.maturity) ?? undefined;
+            return { tag, descriptor, modality: modality.length ? modality : inferCapabilityModality(tag, descriptor), provenance: "inferred", mechanism, maturity } as CapabilitySpec;
           })
           .filter((c): c is CapabilitySpec => c !== null)
       : [],
@@ -323,7 +339,7 @@ export function reconcileCapabilities(tags: string[], specs: CapabilitySpec[]): 
     seen.add(k);
     const s = byTag.get(k);
     if (s) {
-      out.push({ tag, descriptor: s.descriptor, modality: s.modality.length ? s.modality : inferCapabilityModality(tag, s.descriptor), provenance: s.provenance ?? (s.descriptor ? "grounded" : "inferred"), paths: s.paths });
+      out.push({ tag, descriptor: s.descriptor, modality: s.modality.length ? s.modality : inferCapabilityModality(tag, s.descriptor), provenance: s.provenance ?? (s.descriptor ? "grounded" : "inferred"), paths: s.paths, mechanism: s.mechanism, maturity: s.maturity });
     } else {
       out.push({ tag, descriptor: "", modality: inferCapabilityModality(tag), provenance: "extracted" });
     }

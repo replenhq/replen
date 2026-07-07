@@ -29,8 +29,8 @@ import { loadTasteVector, tasteBoost } from "@/lib/taste";
 import { loadOutcomePriors, priorBoost, sourcePrefix } from "@/lib/outcome-priors";
 import { calibratedFloor } from "@/lib/calibration";
 import { loadRankHints, type RankHints } from "@/graph/coverage";
-import type { Modality, Provenance } from "@/projects/modality";
-import { modalitiesDisjoint, coerceModalities } from "@/projects/modality";
+import type { Modality, Provenance, Maturity } from "@/projects/modality";
+import { modalitiesDisjoint, coerceModalities, coerceMaturity } from "@/projects/modality";
 
 function clipDesc(desc: string, max: number): string {
   const d = sanitizeForMarkdown(desc).trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
@@ -122,7 +122,7 @@ export async function GET(req: Request) {
             note:
               "This project is registered but UNPROFILED (identity + tags only, no capability facets) — do NOT triage the inventory (there is nothing meaningful to score yet). Instead, ONBOARD it in-session if the user accepts the offer above: " +
               "(1) read the actual source (src/, lib/, app/ — skip node_modules/dist/.next) to understand what it does; " +
-              "(2) derive 8-15 SPECIFIC, grounded capabilities as {tag, descriptor, modality, paths} objects (descriptor = one sentence grounded in the real code: the data it operates on, the task, key constraints — QUALIFY it with the project's domain/data so a generic head-noun can't collide cross-field: 'ingestion of 1-minute index-futures OHLCV bars', not 'market data ingestion'; modality from image/video/timeseries/tabular/text/audio/geospatial/graph/3d/code/network, or []); " +
+              "(2) derive 8-15 SPECIFIC, grounded capabilities as {tag, descriptor, modality, mechanism, maturity, paths} objects (descriptor = one sentence grounded in the real code: the data it operates on, the task, key constraints — QUALIFY it with the project's domain/data so a generic head-noun can't collide cross-field: 'ingestion of 1-minute index-futures OHLCV bars', not 'market data ingestion'; modality from image/video/timeseries/tabular/text/audio/geospatial/graph/3d/code/network, or []; mechanism = HOW it's implemented, the execution approach/algorithm the code actually uses ('price-time-priority order book in a hand-written heap', not just 'order matching'); maturity = 'hand-rolled' (from scratch — a REPLACEMENT opportunity) / 'library-backed' (delegated to a mature lib) / 'mixed', judged from the imports — this is what lets Replen flag which of your capabilities a candidate could actually make BETTER); " +
               "(3) call replen_set_capabilities (mode='replace') with those capabilities, plus a short grounded `report` and a 1-2 sentence `purpose` when you can; " +
               "(4) read the lockfile and call replen_set_versions with the resolved direct dependency versions; " +
               "(5) call replen_set_tags with a DENSE, RANKED domain tag cloud (aim 25-50+, most-central first) — the WORLD the project operates in: sector + synonyms ('estate-agents','letting-agents','property','proptech'), job-to-be-done ('lead-generation','lead-routing'), and entities/data ('uk-postcodes','uk-addresses','landlords','property-listings'). DISAMBIGUATE BY DENSITY: for any ambiguous term emit its synonyms/abbreviations/neighbours too (not just 'uas' but 'unmanned-systems','uav','drone','drones','military-drones') so the collective pins the meaning. QUALIFY AMBIGUOUS HEAD-NOUNS with the domain ('estate-agent-matching' not 'agent-matching') so a bare noun doesn't drag the centroid toward the wrong field. GROUNDED ONLY. EXCLUDE stack ('typescript'/'next.js'/'react'/'firebase' — those go via replen_set_versions) and generic SaaS plumbing ('auth','signup','subscription-management','crud'). The auto-detected stack tags from registration are near-useless for matching; the dense domain cloud is what lets matching surface relevant candidates instead of generic frameworks. " +
@@ -403,6 +403,21 @@ export async function GET(req: Request) {
       goalLabels.add(normFacetLabel(g.label));
     }
   }
+  const capInfoByLabel = new Map<string, { mechanism: string | null; maturity: Maturity | null }>();
+  if (scopedProject?.summaryJson) {
+    try {
+      const s = JSON.parse(scopedProject.summaryJson) as { capabilities?: Array<{ tag?: unknown; mechanism?: unknown; maturity?: unknown }> };
+      for (const c of s.capabilities ?? []) {
+        if (!c || typeof c.tag !== "string") continue;
+        const k = normFacetLabel(c.tag);
+        if (!k || capInfoByLabel.has(k)) continue;
+        capInfoByLabel.set(k, {
+          mechanism: typeof c.mechanism === "string" && c.mechanism.trim() ? c.mechanism.trim() : null,
+          maturity: coerceMaturity(c.maturity),
+        });
+      }
+    } catch { }
+  }
   const coveredSkipFacets = new Set<string>();
   for (const slug of productSlugs) for (const f of prior.coveredSkips.get(slug) ?? []) coveredSkipFacets.add(f);
   const knownRepoFullNames = new Set<string>();
@@ -464,6 +479,7 @@ export async function GET(req: Request) {
   const FACET_AGG_K = Math.max(1, parseInt(process.env.REPLEN_FACET_AGG_K ?? "3", 10) || 3);
   const PROVENANCE_RANK_WEIGHT = Math.max(0, parseFloat(process.env.REPLEN_PROVENANCE_RANK_WEIGHT ?? "0"));
   const provTrustUnit = (p: Provenance | null): number => (p === "grounded" ? 1 : p === "extracted" ? 0.5 : 0);
+  const MATURITY_RANK_WEIGHT = Math.max(0, parseFloat(process.env.REPLEN_MATURITY_RANK_WEIGHT ?? "0"));
   const FACET_IDF_WEIGHT = Math.max(0, parseFloat(process.env.REPLEN_FACET_IDF_WEIGHT ?? "0.06"));
   const FACET_CAL_MIN_POOL = Math.max(20, parseInt(process.env.REPLEN_FACET_CAL_MIN_POOL ?? "40", 10) || 40);
   const vecByRepo = new Map<string, number[]>();
@@ -646,6 +662,7 @@ export async function GET(req: Request) {
       if (base !== undefined) rank -= FACET_IDF_WEIGHT * base;
       if (domainAnchorCos !== null) rank -= domainPriorPenalty(domainAnchorCos, DOMAIN_PRIOR_WEIGHT, DOMAIN_PRIOR_FLOOR);
       if (PROVENANCE_RANK_WEIGHT > 0) rank += PROVENANCE_RANK_WEIGHT * provTrustUnit(matchedProvenance);
+      if (MATURITY_RANK_WEIGHT > 0 && capInfoByLabel.get(normFacetLabel(matchedFacet))?.maturity === "hand-rolled") rank += MATURITY_RANK_WEIGHT;
     }
 
     filtered.push({
@@ -720,6 +737,8 @@ export async function GET(req: Request) {
     cosine: number | null;
     matchedFacet: string | null;
     matchedProvenance?: import("@/projects/modality").Provenance | null;
+    capabilityMechanism?: string | null;
+    capabilityMaturity?: Maturity | null;
     matchedRepo?: string | null;
     promoted: boolean;
     dependencyMatch: boolean;
@@ -919,6 +938,7 @@ export async function GET(req: Request) {
         if (hints.waypointLabels.has(nf)) cRank += WAYPOINT_BOOST;
         if (hints.unfilledLabels.has(nf)) cRank += BLINDSPOT_BOOST;
         if (goalLabels.has(nf)) { cRank += GOAL_BOOST; pushed.whyShortlisted += `; advances your goal: ${m.matchedFacet}`; }
+        if (MATURITY_RANK_WEIGHT > 0 && capInfoByLabel.get(nf)?.maturity === "hand-rolled") cRank += MATURITY_RANK_WEIGHT;
       }
       entryRank.set(pushed, cRank);
     }
@@ -1090,6 +1110,17 @@ export async function GET(req: Request) {
         priorContext: rc.oneLine ? `your note at the time: ${rc.oneLine}` : null,
       });
       break;
+    }
+  }
+
+  if (capInfoByLabel.size > 0) {
+    for (const e of candidatesOut) {
+      if (!e.matchedFacet) continue;
+      const info = capInfoByLabel.get(normFacetLabel(e.matchedFacet));
+      if (!info) continue;
+      e.capabilityMechanism = info.mechanism;
+      e.capabilityMaturity = info.maturity;
+      if (info.maturity === "hand-rolled") e.whyShortlisted += "; fills a capability you currently hand-roll";
     }
   }
 

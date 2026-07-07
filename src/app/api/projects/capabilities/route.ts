@@ -8,7 +8,7 @@ import { parseTechSummaryDeps } from "@/fetchers/stack-watch/registry";
 import { facetInputsFor, embedFacets } from "@/projects/facets";
 import { serialiseFacetEmbeddings } from "@/lib/embeddings";
 import { PROMPT_VERSION, reconcileCapabilities, type ProjectSummary, type VaultConcept } from "@/projects/summarize";
-import { coerceModalities, inferCapabilityModality, type CapabilitySpec } from "@/projects/modality";
+import { coerceModalities, coerceMaturity, inferCapabilityModality, type CapabilitySpec } from "@/projects/modality";
 
 const CODE_FILE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|c|cc|cpp|cxx|h|hpp|cs|php|kt|kts|swift|scala|sql|sh|vue|svelte|json|ya?ml|toml)$/i;
 function looksLikeCodeUnit(s: string): boolean {
@@ -61,8 +61,10 @@ export async function POST(req: Request) {
             .filter(Boolean)
             .slice(0, 5)
         : undefined;
+      const mechanism = typeof cc.mechanism === "string" && cc.mechanism.trim() ? cc.mechanism.trim().slice(0, 500) : undefined;
+      const maturity = coerceMaturity(cc.maturity) ?? undefined;
       agentTags.push(tag);
-      agentSpecs.push({ tag, descriptor, modality: modality.length ? modality : inferCapabilityModality(tag, descriptor), provenance: "grounded", paths: paths?.length ? paths : undefined });
+      agentSpecs.push({ tag, descriptor, modality: modality.length ? modality : inferCapabilityModality(tag, descriptor), provenance: "grounded", paths: paths?.length ? paths : undefined, mechanism, maturity });
     }
   }
 
@@ -115,6 +117,8 @@ export async function POST(req: Request) {
         modality: ex.modality?.length ? ex.modality : s.modality,
         provenance: "grounded",
         paths: paths.length ? paths : undefined,
+        mechanism: ex.mechanism || s.mechanism,
+        maturity: ex.maturity ?? s.maturity,
       });
     }
     baseSpecs = [...byTag.values()];

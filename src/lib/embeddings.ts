@@ -273,11 +273,13 @@ export function selectFacetLabels(labels: Array<string | null | undefined>, cap 
   return out;
 }
 
-export function facetEmbeddingText(label: string, descriptor?: string | null, domainContext?: string | null): string {
+export function facetEmbeddingText(label: string, descriptor?: string | null, domainContext?: string | null, mechanism?: string | null): string {
   const d = descriptor?.trim();
   const dom = domainContext?.trim();
+  const mech = mechanism?.trim();
   const base = d ? `Capability: ${label.trim()} — ${d}` : `Capability: ${label.trim()}`;
-  const text = dom ? `${base} (project domain: ${dom})` : base;
+  const withMech = mech ? `${base}. Approach: ${mech}` : base;
+  const text = dom ? `${withMech} (project domain: ${dom})` : withMech;
   return text.slice(0, 7000);
 }
 
