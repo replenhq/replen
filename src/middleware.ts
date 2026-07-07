@@ -99,6 +99,7 @@ export async function middleware(request: NextRequest) {
     request.nextUrl.pathname.startsWith("/api/graph/") ||
     request.nextUrl.pathname.startsWith("/api/immersion/") ||
     request.nextUrl.pathname === "/api/settings/immersion" ||
+    request.nextUrl.pathname === "/api/settings/autoground" ||
     request.nextUrl.pathname === "/api/queue" ||
     request.nextUrl.pathname.startsWith("/api/queue/") ||
     request.nextUrl.pathname.startsWith("/api/email/unsubscribe")

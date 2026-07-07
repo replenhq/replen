@@ -1,6 +1,6 @@
 import { and, eq, like } from "drizzle-orm";
 import { db, schema } from "../db/client";
-import { generateProjectSummary, PROMPT_VERSION, type ProjectSummary } from "../projects/summarize";
+import { generateProjectSummary, PROMPT_VERSION, summaryIsGrounded, preserveGroundedFields } from "../projects/summarize";
 import { parseShapeJson } from "../projects/loader";
 import { facetInputsFor, embedFacets } from "../projects/facets";
 import { serialiseFacetEmbeddings } from "../lib/embeddings";
@@ -31,6 +31,10 @@ async function main() {
         techSummary: p.techSummary, agentReport: p.agentReport, shape: parseShapeJson(p.shapeJson),
       });
       if (!summary) { console.log(`  - ${p.slug}: no docs, skipped`); continue; }
+      if (summaryIsGrounded(p.summaryJson ?? null)) {
+        preserveGroundedFields(summary, p.summaryJson ?? null);
+        console.log(`  · ${p.slug}: grounded — preserving in-session capabilities`);
+      }
       await db.update(schema.projectProfiles).set({
         summaryJson: JSON.stringify(summary),
         summaryHash: p.profileHash,

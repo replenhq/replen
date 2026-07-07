@@ -61,8 +61,10 @@ Commands:
 
   const detected = detectCurrentRepo();
   const defaultRepo = detected?.ownerRepo ?? null;
+  const repoToplevel = detected?.toplevel ?? null;
+  const cfg = { baseUrl, token, defaultRepo, repoToplevel };
 
-  registerTools(server, { baseUrl, token, defaultRepo });
+  registerTools(server, cfg);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
@@ -71,7 +73,7 @@ Commands:
     (defaultRepo ? ` · scope=${defaultRepo}` : ` · scope=(no git repo detected)`),
   );
 
-  refreshAtlasVaultInBackground({ baseUrl, token, defaultRepo });
+  refreshAtlasVaultInBackground(cfg);
 }
 
 main().catch((e) => {

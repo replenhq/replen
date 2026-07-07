@@ -2,6 +2,11 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { apiGet, apiPost, type ApiConfig } from "./api.js";
+import { gitHead } from "./repo-detect.js";
+
+function currentHead(cfg: ApiConfig): string | undefined {
+  return cfg.repoToplevel ? gitHead(cfg.repoToplevel) ?? undefined : undefined;
+}
 
 type Tool = {
   name: string;
@@ -111,6 +116,7 @@ const TOOLS: Tool[] = [
         repo: resolveRepo(args, cfg),
         limit: parsed.limit,
         days: parsed.days,
+        head: currentHead(cfg),
       }) as { displayText?: string | null; [k: string]: unknown };
 
       const display = (typeof data.displayText === "string" && data.displayText) ? data.displayText : "(none)";
@@ -485,7 +491,7 @@ const TOOLS: Tool[] = [
       if (!parsed.repo && parsed.repoId === undefined) {
         throw new Error("must specify repo (owner/name) or repoId");
       }
-      const data = await apiPost(cfg, "/api/projects/capabilities", parsed);
+      const data = await apiPost(cfg, "/api/projects/capabilities", { ...parsed, head: currentHead(cfg) });
       return JSON.stringify(data, null, 2);
     },
   },
@@ -568,7 +574,10 @@ const TOOLS: Tool[] = [
       "This is what turns a 24-minute re-run into ~2 minutes. Returns names + booleans only, never code or report contents.",
     inputSchema: { type: "object", properties: {} },
     handler: async (cfg) => {
-      const data = await apiGet(cfg, "/api/projects/state", {});
+      const data = await apiGet(cfg, "/api/projects/state", {
+        repo: cfg.defaultRepo ?? undefined,
+        head: currentHead(cfg),
+      });
       return JSON.stringify(data, null, 2);
     },
   },

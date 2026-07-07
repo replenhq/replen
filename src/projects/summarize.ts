@@ -5,6 +5,8 @@ import { coerceModalities, coerceMaturity, inferCapabilityModality, type Capabil
 
 export const PROMPT_VERSION = "7";
 
+export const GROUNDING_SCHEMA_VERSION = "1";
+
 export const STALENESS_MS = 3 * 24 * 60 * 60 * 1000;
 
 export type OutcomeGoal = {
@@ -45,6 +47,13 @@ export type ProjectSummary = {
   };
 
   vaultConcepts?: VaultConcept[];
+
+  grounding?: {
+    sha?: string;
+    codeHash?: string;
+    schemaVersion?: string;
+    at?: string;
+  };
 
   generatedAt: string;
   sourceFiles: string[];
@@ -347,6 +356,31 @@ export function reconcileCapabilities(tags: string[], specs: CapabilitySpec[]): 
   return out;
 }
 
+export function summaryIsGrounded(summaryJson: string | null): boolean {
+  if (!summaryJson) return false;
+  try {
+    const s = JSON.parse(summaryJson) as Partial<ProjectSummary>;
+    if (s.grounding && (s.grounding.sha || s.grounding.schemaVersion || s.grounding.at)) return true;
+    return Array.isArray(s.capabilities) && s.capabilities.some((c) => c?.provenance === "grounded");
+  } catch {
+    return false;
+  }
+}
+
+export function preserveGroundedFields(target: ProjectSummary, prevJson: string | null): void {
+  if (!prevJson) return;
+  let prev: ProjectSummary;
+  try { prev = JSON.parse(prevJson) as ProjectSummary; } catch { return; }
+  target.capabilities = prev.capabilities;
+  target.capabilityTags = prev.capabilityTags;
+  target.grounding = prev.grounding;
+  target.vaultConcepts = prev.vaultConcepts;
+  if (typeof prev.purpose === "string" && prev.purpose.trim()) target.purpose = prev.purpose;
+  if (Array.isArray(prev.outcomeGoals) && prev.outcomeGoals.some((g) => g?.source === "user")) {
+    target.outcomeGoals = prev.outcomeGoals;
+  }
+}
+
 export function needsRegeneration(args: {
   summaryJson: string | null;
   summaryHash: string | null;
@@ -354,6 +388,7 @@ export function needsRegeneration(args: {
   summaryPromptVersion: string | null;
   currentProfileHash: string;
 }): { regen: boolean; reason: string } {
+  if (summaryIsGrounded(args.summaryJson)) return { regen: false, reason: "grounded-protected" };
   if (!args.summaryJson) return { regen: true, reason: "no-summary" };
   if (args.summaryHash !== args.currentProfileHash) return { regen: true, reason: "profile-hash-changed" };
   if (args.summaryPromptVersion !== PROMPT_VERSION) return { regen: true, reason: "prompt-version-bumped" };
@@ -361,4 +396,22 @@ export function needsRegeneration(args: {
   const ageMs = Date.now() - args.summaryGeneratedAt.getTime();
   if (ageMs > STALENESS_MS) return { regen: true, reason: `older-than-${Math.floor(STALENESS_MS / 86400000)}d` };
   return { regen: false, reason: "fresh" };
+}
+
+export function needsReground(args: {
+  summaryJson: string | null;
+  localHead?: string | null;
+  now?: number;
+  throttleHours?: number;
+}): { reground: boolean; reason: string } {
+  if (!summaryIsGrounded(args.summaryJson)) return { reground: false, reason: "not-grounded" };
+  let g: ProjectSummary["grounding"] | undefined;
+  try { g = (JSON.parse(args.summaryJson as string) as ProjectSummary).grounding; } catch { }
+  const now = args.now ?? Date.now();
+  const throttleMs = Math.max(0, args.throttleHours ?? 24) * 3600 * 1000;
+  const atMs = g?.at ? Date.parse(g.at) : NaN;
+  if (Number.isFinite(atMs) && now - atMs < throttleMs) return { reground: false, reason: "throttled" };
+  if ((g?.schemaVersion ?? "") !== GROUNDING_SCHEMA_VERSION) return { reground: true, reason: "schema-stale" };
+  if (args.localHead && g?.sha && args.localHead !== g.sha) return { reground: true, reason: "code-drift" };
+  return { reground: false, reason: "current" };
 }

@@ -5,6 +5,18 @@ export type DetectedRepo = {
   toplevel: string;
 };
 
+export function gitHead(dir: string): string | null {
+  try {
+    const head = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return /^[0-9a-f]{7,64}$/i.test(head) ? head.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function detectCurrentRepo(cwd: string = process.cwd()): DetectedRepo | null {
   let toplevel: string;
   try {

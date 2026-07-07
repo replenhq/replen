@@ -7,7 +7,7 @@ import { capabilitiesFromDeps, mergeCapabilityTags } from "@/projects/capabiliti
 import { parseTechSummaryDeps } from "@/fetchers/stack-watch/registry";
 import { facetInputsFor, embedFacets } from "@/projects/facets";
 import { serialiseFacetEmbeddings } from "@/lib/embeddings";
-import { PROMPT_VERSION, reconcileCapabilities, type ProjectSummary, type VaultConcept } from "@/projects/summarize";
+import { PROMPT_VERSION, GROUNDING_SCHEMA_VERSION, reconcileCapabilities, summaryIsGrounded, type ProjectSummary, type VaultConcept } from "@/projects/summarize";
 import { coerceModalities, coerceMaturity, inferCapabilityModality, type CapabilitySpec } from "@/projects/modality";
 
 const CODE_FILE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|c|cc|cpp|cxx|h|hpp|cs|php|kt|kts|swift|scala|sql|sh|vue|svelte|json|ya?ml|toml)$/i;
@@ -22,7 +22,7 @@ function looksLikeCodeUnit(s: string): boolean {
 const VAULT_REL = new Set(["relates", "refines", "depends", "same-as", "contrast"]);
 const normConceptKey = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
-type Body = { repo?: string; repoId?: number; capabilities?: unknown; report?: unknown; purpose?: unknown; goals?: unknown; mode?: unknown; concepts?: unknown };
+type Body = { repo?: string; repoId?: number; capabilities?: unknown; report?: unknown; purpose?: unknown; goals?: unknown; mode?: unknown; concepts?: unknown; head?: unknown; codeHash?: unknown };
 
 const MAX_REPORT_CHARS = 24_000;
 
@@ -97,6 +97,12 @@ export async function POST(req: Request) {
   }
 
   const mode = body.mode === "merge" ? "merge" : "replace";
+  if (mode === "replace" && agentSpecs.length === 0 && summaryIsGrounded(project.summaryJson)) {
+    return NextResponse.json(
+      { error: "replace with no capabilities would wipe this project's grounded profile — send the capabilities, or use mode='merge'" },
+      { status: 400, headers: corsHeaders },
+    );
+  }
   let baseTags = agentTags;
   let baseSpecs = agentSpecs;
   if (mode === "merge") {
@@ -125,7 +131,8 @@ export async function POST(req: Request) {
     baseTags = Array.from(new Set([...prevTags, ...agentTags]));
   }
 
-  const merged = mergeCapabilityTags(baseTags, capabilitiesFromDeps(parseTechSummaryDeps(project.techSummary)));
+  const GROUNDED_CAP_LIMIT = 40;
+  const merged = mergeCapabilityTags(baseTags, capabilitiesFromDeps(parseTechSummaryDeps(project.techSummary)), GROUNDED_CAP_LIMIT);
   if (merged.length === 0) {
     return NextResponse.json({ error: "no usable capabilities after cleaning" }, { status: 400, headers: corsHeaders });
   }
@@ -196,6 +203,15 @@ export async function POST(req: Request) {
   const agentReport = typeof body.report === "string" && body.report.trim()
     ? body.report.trim().slice(0, MAX_REPORT_CHARS)
     : project.agentReport;
+
+  const groundHead = typeof body.head === "string" && /^[0-9a-f]{7,64}$/i.test(body.head.trim()) ? body.head.trim().toLowerCase() : undefined;
+  const groundCodeHash = typeof body.codeHash === "string" && body.codeHash.trim() ? body.codeHash.trim().slice(0, 128) : undefined;
+  summary.grounding = {
+    ...(groundHead ? { sha: groundHead } : {}),
+    ...(groundCodeHash ? { codeHash: groundCodeHash } : {}),
+    schemaVersion: GROUNDING_SCHEMA_VERSION,
+    at: new Date().toISOString(),
+  };
 
   let domainTags: string[] = [];
   if (project.tags) {

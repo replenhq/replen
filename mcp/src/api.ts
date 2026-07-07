@@ -10,6 +10,7 @@ export type ApiConfig = {
   baseUrl: string;
   token: string;
   defaultRepo: string | null;
+  repoToplevel: string | null;
 };
 
 export async function apiGet<T = unknown>(cfg: ApiConfig, path: string, query?: Record<string, string | number | undefined>): Promise<T> {

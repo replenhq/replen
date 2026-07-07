@@ -60,6 +60,7 @@ export const userSettings = sqliteTable(
     digestEnabled: integer("digest_enabled", { mode: "boolean" }).notNull().default(true),
     securityAlertsEnabled: integer("security_alerts_enabled", { mode: "boolean" }).notNull().default(true),
     briefFrequency: text("brief_frequency").notNull().default("weekly"),
+    autogroundEnabled: integer("autoground_enabled", { mode: "boolean" }).notNull().default(true),
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
   (t) => ({

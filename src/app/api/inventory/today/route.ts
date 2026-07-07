@@ -31,6 +31,7 @@ import { calibratedFloor } from "@/lib/calibration";
 import { loadRankHints, type RankHints } from "@/graph/coverage";
 import type { Modality, Provenance, Maturity } from "@/projects/modality";
 import { modalitiesDisjoint, coerceModalities, coerceMaturity } from "@/projects/modality";
+import { needsReground } from "@/projects/summarize";
 
 function clipDesc(desc: string, max: number): string {
   const d = sanitizeForMarkdown(desc).trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
@@ -57,6 +58,9 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") ?? "20", 10) || 20, 1), 50);
   const repoFilter = url.searchParams.get("repo")?.trim().toLowerCase() || null;
+  const localHead = (() => { const h = url.searchParams.get("head")?.trim().toLowerCase(); return h && /^[0-9a-f]{7,64}$/.test(h) ? h : null; })();
+  const REGROUND_THROTTLE_HOURS = Math.max(0, parseInt(process.env.REPLEN_REGROUND_THROTTLE_HOURS ?? "24", 10) || 24);
+  const autoground = auth.settings.autogroundEnabled !== false;
 
   const FIRSTRUN_DAYS = Math.min(365, Math.max(1, parseInt(process.env.REPLEN_FIRSTRUN_DAYS ?? "180", 10) || 180));
   const STEADY_DAYS = Math.min(120, Math.max(1, parseInt(process.env.REPLEN_STEADY_DAYS ?? "30", 10) || 30));
@@ -115,12 +119,16 @@ export async function GET(req: Request) {
             afterFilter: 0,
             candidates: [],
             needsOnboarding: true,
-            displayText: withUpgradeNudge(
-              "This repo is set up in Replen but I haven't profiled its capabilities yet, so I can't surface good matches for it. Want me to read the code and build its capability profile now? (Runs here in-session — no API key, a couple of minutes.)",
-              upgradeNudge,
-            ),
-            note:
-              "This project is registered but UNPROFILED (identity + tags only, no capability facets) — do NOT triage the inventory (there is nothing meaningful to score yet). Instead, ONBOARD it in-session if the user accepts the offer above: " +
+            autoground,
+            displayText: autoground
+              ? withUpgradeNudge(null, upgradeNudge)
+              : withUpgradeNudge(
+                  "This repo is set up in Replen but I haven't profiled its capabilities yet, so I can't surface good matches for it. Want me to read the code and build its capability profile now? (Runs here in-session — no API key, a couple of minutes.)",
+                  upgradeNudge,
+                ),
+            note: autoground
+              ? "This project is registered but UNPROFILED. Auto-ground is ON, so it is being profiled SILENTLY in a background subagent (see replen_onboard_state). Do NOT surface an offer and do NOT triage — matching starts once grounding lands."
+              : "This project is registered but UNPROFILED (identity + tags only, no capability facets) — do NOT triage the inventory (there is nothing meaningful to score yet). Instead, ONBOARD it in-session if the user accepts the offer above: " +
               "(1) read the actual source (src/, lib/, app/ — skip node_modules/dist/.next) to understand what it does; " +
               "(2) derive 8-15 SPECIFIC, grounded capabilities as {tag, descriptor, modality, mechanism, maturity, paths} objects (descriptor = one sentence grounded in the real code: the data it operates on, the task, key constraints — QUALIFY it with the project's domain/data so a generic head-noun can't collide cross-field: 'ingestion of 1-minute index-futures OHLCV bars', not 'market data ingestion'; modality from image/video/timeseries/tabular/text/audio/geospatial/graph/3d/code/network, or []; mechanism = HOW it's implemented, the execution approach/algorithm the code actually uses ('price-time-priority order book in a hand-written heap', not just 'order matching'); maturity = 'hand-rolled' (from scratch — a REPLACEMENT opportunity) / 'library-backed' (delegated to a mature lib) / 'mixed', judged from the imports — this is what lets Replen flag which of your capabilities a candidate could actually make BETTER); " +
               "(3) call replen_set_capabilities (mode='replace') with those capabilities, plus a short grounded `report` and a 1-2 sentence `purpose` when you can; " +
@@ -1400,10 +1408,17 @@ export async function GET(req: Request) {
     } catch { }
   }
 
+  const regroundDecision = scopedProject && autoground
+    ? needsReground({ summaryJson: scopedProject.summaryJson ?? null, localHead, throttleHours: REGROUND_THROTTLE_HOURS })
+    : { reground: false, reason: !scopedProject ? "no-scope" : "opted-out" };
+
   return NextResponse.json(
     {
       filterMode,
       scopedTo: scopedProject ? `${scopedProject.slug} (${scopedProject.githubFullName})` : null,
+      needsReground: regroundDecision.reground,
+      regroundReason: regroundDecision.reason,
+      autoground,
       projectThesis,
       keystoneUpgrades,
       productRepos: productRepoCount,
