@@ -1026,3 +1026,20 @@ export const matchFeatures = sqliteTable(
   },
   (t) => ({ byUserName: index("idx_match_features_user_name").on(t.userId, t.fullName) }),
 );
+
+export const rankerWeights = sqliteTable(
+  "ranker_weights",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    featureNames: text("feature_names").notNull(),
+    weights: text("weights").notNull(),
+    standardization: text("standardization").notNull(),
+    auc: real("auc"),
+    nPos: integer("n_pos"),
+    nNeg: integer("n_neg"),
+    trainedAt: integer("trained_at", { mode: "timestamp" }).notNull(),
+    active: integer("active", { mode: "boolean" }).notNull().default(false),
+  },
+  (t) => ({ byUserActive: index("idx_ranker_weights_user_active").on(t.userId, t.active) }),
+);

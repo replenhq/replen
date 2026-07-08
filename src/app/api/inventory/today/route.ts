@@ -27,6 +27,7 @@ import { deadlinePs } from "@/announcements/deadlines";
 import { alternativesFor, type Alternative } from "@/lib/alternatives";
 import { loadTasteVector, tasteBoost } from "@/lib/taste";
 import { loadOutcomePriors, priorBoost, sourcePrefix } from "@/lib/outcome-priors";
+import { learnedRankEnabled, loadActiveRankerModel, learnedRankScore } from "@/lib/learned-ranker";
 import { calibratedFloor } from "@/lib/calibration";
 import { loadRankHints, type RankHints } from "@/graph/coverage";
 import type { Modality, Provenance, Maturity } from "@/projects/modality";
@@ -303,6 +304,7 @@ export async function GET(req: Request) {
     : { waypointLabels: new Set<string>(), unfilledLabels: new Set<string>(), relatedSlugs: [] };
   const taste = scopedProject ? await loadTasteVector(auth.userId, scopedProjectId, hints.relatedSlugs) : null;
   const outcomePriors = await loadOutcomePriors(auth.userId);
+  const learnedModel = learnedRankEnabled() ? await loadActiveRankerModel(auth.userId) : null;
   const WAYPOINT_BOOST = Math.max(0, parseFloat(process.env.REPLEN_WAYPOINT_BOOST ?? "0.02"));
   const BLINDSPOT_BOOST = Math.max(0, parseFloat(process.env.REPLEN_BLINDSPOT_BOOST ?? "0.02"));
   const GOAL_BOOST = Math.max(0, parseFloat(process.env.REPLEN_GOAL_BOOST ?? "0.04"));
@@ -971,6 +973,18 @@ export async function GET(req: Request) {
     if (notes.length) e.priorContext = notes.join("; ");
   };
   for (const e of [...ownOut, ...feedOut, ...promotedOut, ...catalogueOut]) annotatePrior(e);
+
+  if (learnedModel) {
+    for (const e of [...ownOut, ...feedOut, ...promotedOut, ...catalogueOut]) {
+      if (e.cosine == null) continue;
+      entryRank.set(e, learnedRankScore(learnedModel, {
+        cosine: e.cosine,
+        facet: e.matchedFacet,
+        covered: isCovered(e.matchedFacet),
+        stars: e.stars,
+      }));
+    }
+  }
 
   const STALE_PENALTY = Math.max(0, parseFloat(process.env.REPLEN_STALE_PENALTY ?? "0.04"));
   const staleCutoff = Date.now() - 18 * 30 * 86400e3;
