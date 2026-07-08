@@ -32,7 +32,7 @@ import { calibratedFloor } from "@/lib/calibration";
 import { loadRankHints, type RankHints } from "@/graph/coverage";
 import type { Modality, Provenance, Maturity } from "@/projects/modality";
 import { modalitiesDisjoint, coerceModalities, coerceMaturity } from "@/projects/modality";
-import { needsReground } from "@/projects/summarize";
+import { needsReground, summaryIsGrounded } from "@/projects/summarize";
 
 function clipDesc(desc: string, max: number): string {
   const d = sanitizeForMarkdown(desc).trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
@@ -1038,8 +1038,11 @@ export async function GET(req: Request) {
     return [...stake, ...picked];
   };
   const FIRSTRUN_SURFACE_LIMIT = Math.min(50, Math.max(1, parseInt(process.env.REPLEN_FIRSTRUN_SURFACE_LIMIT ?? "5", 10) || 5));
+  const GROUNDED_FIRSTRUN_LIMIT = Math.min(50, Math.max(FIRSTRUN_SURFACE_LIMIT, parseInt(process.env.REPLEN_GROUNDED_FIRSTRUN_LIMIT ?? "20", 10) || 20));
+  const scopedGrounded = scopedProject ? summaryIsGrounded(scopedProject.summaryJson ?? null) : false;
+  const firstRunCap = scopedGrounded ? GROUNDED_FIRSTRUN_LIMIT : FIRSTRUN_SURFACE_LIMIT;
   const isFirstRunSurface = windowReason === "first-run-project" || windowReason === "first-run";
-  const effectiveLimit = isFirstRunSurface ? Math.min(limit, FIRSTRUN_SURFACE_LIMIT) : limit;
+  const effectiveLimit = isFirstRunSurface ? Math.min(limit, firstRunCap) : limit;
   const candidatesOut = mmrReorder(candidatesPreMmr).slice(0, effectiveLimit);
 
   if (scopedProject && applyFloor && probeFacets.length >= MIN_FACETS_FOR_CATALOGUE && ADJ_MAX > 0 && candidatesOut.length < ADJ_SHOW_BELOW) {
@@ -1184,9 +1187,12 @@ export async function GET(req: Request) {
   const solidEntries = HONEST_COUNT && scopedProject ? candidatesOut.filter(solidOf) : candidatesOut;
   if (HONEST_COUNT && scopedProject) { const solidSet = new Set(solidEntries); for (const e of candidatesOut) e.solid = solidSet.has(e); }
   const solidCount = solidEntries.length;
+  const fullSolidCount = HONEST_COUNT && scopedProject ? candidatesPreMmr.filter(solidOf).length : solidCount;
+  const moreSolid = Math.max(0, fullSolidCount - solidCount);
+  const moreClause = HONEST_COUNT && moreSolid > 0 ? `, ${moreSolid} more solid` : "";
   const glanceTail = HONEST_COUNT && candidatesOut.length > solidCount ? ` (plus ${candidatesOut.length - solidCount} more worth a glance)` : "";
   const countPhrase = HONEST_COUNT
-    ? `${solidCount} solid Replen match${solidCount === 1 ? "" : "es"}${glanceTail}`
+    ? `${solidCount} solid Replen match${solidCount === 1 ? "" : "es"}${moreClause}${glanceTail}`
     : `${candidatesOut.length} Replen candidate${candidatesOut.length === 1 ? "" : "s"}`;
   const exploreEntry = HONEST_COUNT && scopedProject && solidCount === 0
     ? candidatesOut.find((e) => !solidOf(e) && e.matchedFacet != null && e.source !== "catalogue-adjacent" && !coveredEntries.has(e) && (e.repoShape == null || e.repoShape === "library"))
