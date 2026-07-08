@@ -61,6 +61,7 @@ export async function GET(req: Request) {
   const repoFilter = url.searchParams.get("repo")?.trim().toLowerCase() || null;
   const localHead = (() => { const h = url.searchParams.get("head")?.trim().toLowerCase(); return h && /^[0-9a-f]{7,64}$/.test(h) ? h : null; })();
   const REGROUND_THROTTLE_HOURS = Math.max(0, parseInt(process.env.REPLEN_REGROUND_THROTTLE_HOURS ?? "24", 10) || 24);
+  const UPGRADE_DOC_INFERRED = process.env.REPLEN_UPGRADE_DOC_INFERRED !== "0";
   const autoground = auth.settings.autogroundEnabled !== false;
 
   const FIRSTRUN_DAYS = Math.min(365, Math.max(1, parseInt(process.env.REPLEN_FIRSTRUN_DAYS ?? "180", 10) || 180));
@@ -1429,7 +1430,7 @@ export async function GET(req: Request) {
   }
 
   const regroundDecision = scopedProject && autoground
-    ? needsReground({ summaryJson: scopedProject.summaryJson ?? null, localHead, throttleHours: REGROUND_THROTTLE_HOURS })
+    ? needsReground({ summaryJson: scopedProject.summaryJson ?? null, localHead, throttleHours: REGROUND_THROTTLE_HOURS, upgradeDocInferred: UPGRADE_DOC_INFERRED })
     : { reground: false, reason: !scopedProject ? "no-scope" : "opted-out" };
 
   return NextResponse.json(

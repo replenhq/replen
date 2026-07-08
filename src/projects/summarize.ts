@@ -403,8 +403,14 @@ export function needsReground(args: {
   localHead?: string | null;
   now?: number;
   throttleHours?: number;
+  upgradeDocInferred?: boolean;
 }): { reground: boolean; reason: string } {
-  if (!summaryIsGrounded(args.summaryJson)) return { reground: false, reason: "not-grounded" };
+  if (!summaryIsGrounded(args.summaryJson)) {
+    if (args.upgradeDocInferred && args.localHead && args.summaryJson) {
+      return { reground: true, reason: "doc-inferred" };
+    }
+    return { reground: false, reason: "not-grounded" };
+  }
   let g: ProjectSummary["grounding"] | undefined;
   try { g = (JSON.parse(args.summaryJson as string) as ProjectSummary).grounding; } catch { }
   const now = args.now ?? Date.now();
