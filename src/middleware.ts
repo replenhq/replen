@@ -14,12 +14,12 @@ function isPublic(pathname: string) {
 function buildCsp(nonce: string): string {
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com`,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com https://www.google.com/recaptcha/`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "font-src 'self' data:",
-    "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://*.firebaseapp.com",
-    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.threads.com https://www.tiktok.com",
+    "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://*.firebaseapp.com https://www.google.com/recaptcha/",
+    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.threads.com https://www.tiktok.com https://www.google.com/recaptcha/",
     "frame-ancestors 'none'",
     "form-action 'self'",
     "base-uri 'self'",
