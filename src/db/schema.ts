@@ -924,6 +924,24 @@ export const alertLog = sqliteTable(
   }),
 );
 
+export const adminAudit = sqliteTable(
+  "admin_audit",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    actorUserId: integer("actor_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    actorEmail: text("actor_email").notNull(),
+    action: text("action").notNull(),
+    targetType: text("target_type"),
+    targetId: integer("target_id"),
+    targetLabel: text("target_label"),
+    meta: text("meta"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (t) => ({
+    idxTime: index("idx_admin_audit_time").on(t.createdAt),
+  }),
+);
+
 export const leapSurfaces = sqliteTable(
   "leap_surfaces",
   {
