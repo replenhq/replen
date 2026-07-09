@@ -506,7 +506,7 @@ export async function GET(req: Request) {
     }
   }
 
-  const scopedProjectDeps = parseTechSummaryDeps(scopedProject?.techSummary ?? null);
+  const scopedProjectDeps = new Set<string>([...parseTechSummaryDeps(scopedProject?.techSummary ?? null), ...parseDepVersionNames(scopedProject?.depVersions ?? null)]);
 
   type ScoredRow = CandidateRow & {
     whyShortlisted: string;
