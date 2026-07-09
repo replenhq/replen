@@ -173,6 +173,10 @@ export function linkSigningKey(): Buffer {
   return Buffer.from(hkdfSync("sha256", getMasterKey(), Buffer.alloc(0), Buffer.from("replen-link-sign-v1"), 32));
 }
 
+export function admin2faSigningKey(): Buffer {
+  return Buffer.from(hkdfSync("sha256", getMasterKey(), Buffer.alloc(0), Buffer.from("replen-admin-2fa-v1"), 32));
+}
+
 export function legacyLinkSigningKey(): string {
   const k = process.env.ENCRYPTION_KEY;
   if (!k) throw new Error("ENCRYPTION_KEY required for link signing");

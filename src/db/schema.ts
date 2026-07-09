@@ -942,6 +942,34 @@ export const adminAudit = sqliteTable(
   }),
 );
 
+export const adminTotp = sqliteTable(
+  "admin_totp",
+  {
+    userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    secret: text("secret").notNull(),
+    confirmedAt: integer("confirmed_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+);
+
+export const adminPasskeys = sqliteTable(
+  "admin_passkeys",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    credentialId: text("credential_id").notNull().unique(),
+    publicKey: text("public_key").notNull(),
+    counter: integer("counter").notNull().default(0),
+    transports: text("transports"),
+    label: text("label"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    lastUsedAt: integer("last_used_at", { mode: "timestamp" }),
+  },
+  (t) => ({
+    idxUser: index("idx_admin_passkeys_user").on(t.userId),
+  }),
+);
+
 export const leapSurfaces = sqliteTable(
   "leap_surfaces",
   {
