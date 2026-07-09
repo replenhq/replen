@@ -6,6 +6,7 @@ import { allowAction, WRITE_LIMIT, WRITE_WINDOW_MS } from "@/lib/rate-limit";
 import { capabilitiesFromDeps, mergeCapabilityTags } from "@/projects/capabilities";
 import { parseTechSummaryDeps } from "@/fetchers/stack-watch/registry";
 import { facetInputsFor, embedFacets } from "@/projects/facets";
+import { buildUserGraph } from "@/graph/build";
 import { serialiseFacetEmbeddings } from "@/lib/embeddings";
 import { PROMPT_VERSION, GROUNDING_SCHEMA_VERSION, reconcileCapabilities, summaryIsGrounded, type ProjectSummary, type VaultConcept } from "@/projects/summarize";
 import { coerceModalities, coerceMaturity, inferCapabilityModality, type CapabilitySpec } from "@/projects/modality";
@@ -229,6 +230,10 @@ export async function POST(req: Request) {
     facetEmbeddings: facets.length > 0 ? serialiseFacetEmbeddings({ hash, facets }) : project.facetEmbeddings,
     updatedAt: new Date(),
   }).where(eq(schema.projectProfiles.id, project.id));
+
+  void buildUserGraph(auth.userId, { force: true }).catch((e) =>
+    console.warn(`[capabilities] graph rebuild after grounding failed (user=${auth.userId}):`, e),
+  );
 
   return NextResponse.json(
     { ok: true, project: project.slug, capabilities: merged, facetsBuilt: facets.length },
