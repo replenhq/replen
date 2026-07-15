@@ -118,6 +118,7 @@ export const candidates = sqliteTable(
     author: text("author"),
     score: integer("score"),
     postedAt: integer("posted_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }),
     fetchedAt: integer("fetched_at", { mode: "timestamp" }).notNull(),
     rawJson: text("raw_json"),
     primaryLanguage: text("primary_language"),

@@ -11,6 +11,7 @@ import { sanitizeForMarkdown } from "@/lib/handoff-template";
 import { domainPriorPenalty } from "@/lib/domain-prior";
 import { isSolid, coveredByDeps, normOwnedDep } from "@/lib/solid-match";
 import { catalogueMatches, adjacentMatches } from "@/catalogue/reader";
+import { frontierBoost } from "@/catalogue/frontier";
 import { deriveProductKey } from "@/projects/product-key";
 import { isGenericProbeFacetLabel, isNoiseFacetLabel } from "@/projects/doc-sections";
 import { globalDemoteThresholds, isGloballyDemoted } from "@/lib/repo-quality";
@@ -334,6 +335,7 @@ export async function GET(req: Request) {
         primaryLanguage: c.primaryLanguage,
         repoShape: (c.repoShape as RepoShape | null) ?? null,
         postedAt: c.postedAt,
+        createdAt: c.createdAt,
         score: c.score,
         source: c.source,
         owner,
@@ -660,6 +662,7 @@ export async function GET(req: Request) {
     }
 
     let rank = (rankCosine ?? cosine) ?? -1;
+    if (c.createdAt) rank += frontierBoost(Math.floor((Date.now() - c.createdAt.getTime()) / 86_400_000));
     rank += tasteBoost(candVec, taste);
     rank += priorBoost(outcomePriors.source, sourcePrefix(c.source));
     if (isCovered(matchedFacet)) rank -= COVERED_PENALTY;
@@ -941,7 +944,7 @@ export async function GET(req: Request) {
       });
       const pushed = catalogueOut[catalogueOut.length - 1];
       if (isCopyleft(m.license)) pushed.whyShortlisted += copyleftNote;
-      let cRank = ((m.rankCosine ?? m.cosine) - (m.rankPenalty ?? 0)) + (m.tasteAdj ?? 0) + priorBoost(outcomePriors.source, "catalogue");
+      let cRank = ((m.rankCosine ?? m.cosine) - (m.rankPenalty ?? 0)) + (m.tasteAdj ?? 0) + frontierBoost(m.ageDays) + priorBoost(outcomePriors.source, "catalogue");
       if (isCovered(m.matchedFacet)) cRank -= COVERED_PENALTY;
       if (m.matchedFacet) {
         cRank += priorBoost(outcomePriors.facet, m.matchedFacet);

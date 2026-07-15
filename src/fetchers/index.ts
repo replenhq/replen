@@ -109,6 +109,7 @@ async function runFetchersInner(userId: number, cfg: UserConfig, fetchers: Fetch
     author: it.author,
     score: it.score,
     postedAt: it.postedAt,
+    createdAt: it.createdAt ?? null,
     fetchedAt: now,
     rawJson: JSON.stringify(it.raw),
     primaryLanguage: it.primaryLanguage ?? null,

@@ -7,6 +7,7 @@ export type FetchedCandidate = {
   author: string | null;
   score: number | null;
   postedAt: Date | null;
+  createdAt?: Date | null;
   raw: unknown;
   primaryLanguage?: string | null;
   topics?: string[] | null;

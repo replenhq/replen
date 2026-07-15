@@ -131,6 +131,7 @@ export const historicalSearchFetcher: Fetcher = {
             author: owner,
             score: stars,
             postedAt: createdAt ?? pushedAt,
+            createdAt,
             raw: {
               owner,
               name,

@@ -2,6 +2,7 @@ import { db, schema } from "../db/client";
 import { desc, isNotNull } from "drizzle-orm";
 import { cosineSimilarity, topKmean, parseStoredEmbedding, type FacetEmbedding } from "../lib/embeddings";
 import { KEEP_KINDS, RISING_KINDS, type RepoKind } from "./classify";
+import { frontierBoost } from "./frontier";
 import { modalitiesDisjoint, coerceModalities, type Modality, type Provenance } from "../projects/modality";
 
 const PROVENANCE_ADJ: Record<Provenance, number> = { grounded: 0.03, extracted: 0.015, inferred: 0, ambiguous: -0.05 };
@@ -70,16 +71,7 @@ function languagePenalty(projectLangs: Set<string>, repoLang: string | null): nu
   return CROSS_LANG_PENALTY;
 }
 
-const RECENCY_MONTHS = Math.max(1, parseInt(process.env.REPLEN_CATALOGUE_RECENCY_MONTHS ?? "12", 10) || 12);
-const RECENCY_MAX_BOOST = Math.max(0, parseFloat(process.env.REPLEN_CATALOGUE_RECENCY_BOOST ?? "0.08"));
 const RISING_MONTHS = Math.max(1, parseInt(process.env.REPLEN_CATALOGUE_RISING_MONTHS ?? "9", 10) || 9);
-
-function recencyBoost(ageDays: number | null): number {
-  if (ageDays == null || ageDays < 0) return 0;
-  const windowDays = RECENCY_MONTHS * 30;
-  if (ageDays >= windowDays) return 0;
-  return RECENCY_MAX_BOOST * (1 - ageDays / windowDays);
-}
 
 const SCAN_CAP = Math.max(100, parseInt(process.env.REPLEN_CATALOGUE_SCAN_CAP ?? "4000", 10) || 4000);
 
@@ -195,7 +187,7 @@ export async function catalogueMatches(opts: {
   const score = (m: CatalogueMatch) =>
     (m.rankCosine ?? m.cosine)
     + (m.tasteAdj ?? 0)
-    + (m.rising ? recencyBoost(m.ageDays) : 0)
+    + frontierBoost(m.ageDays)
     - languagePenalty(projectLanguages, m.language)
     - commodityPenalty(m.name, m.description, m.topics)
     - (m.matchedFacet && isCommodityText(m.matchedFacet) && coveredFacets.has(normLabel(m.matchedFacet)) ? COVERED_PENALTY : 0)

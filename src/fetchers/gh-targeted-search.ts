@@ -100,6 +100,7 @@ export const ghTargetedSearchFetcher: Fetcher = {
 
             const description = String(item.description ?? "").trim();
             const pushedAt = item.pushed_at ? new Date(String(item.pushed_at)) : null;
+            const createdAt = item.created_at ? new Date(String(item.created_at)) : null;
             const primaryLanguage = typeof item.language === "string" ? item.language : null;
 
             out.push({
@@ -111,6 +112,7 @@ export const ghTargetedSearchFetcher: Fetcher = {
               author: owner,
               score: stars,
               postedAt: pushedAt,
+              createdAt,
               raw: {
                 owner,
                 name,
@@ -170,6 +172,7 @@ export const ghTargetedSearchFetcher: Fetcher = {
             author: owner,
             score: stars,
             postedAt: item.pushed_at ? new Date(String(item.pushed_at)) : null,
+            createdAt: item.created_at ? new Date(String(item.created_at)) : null,
             raw: {
               owner, name,
               description: String(item.description ?? "").trim(),
@@ -231,6 +234,7 @@ export const ghTargetedSearchFetcher: Fetcher = {
             author: owner,
             score: stars,
             postedAt: item.pushed_at ? new Date(String(item.pushed_at)) : null,
+            createdAt: item.created_at ? new Date(String(item.created_at)) : null,
             raw: {
               owner, name,
               description: String(item.description ?? "").trim(),

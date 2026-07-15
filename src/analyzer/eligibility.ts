@@ -4,6 +4,7 @@ export type EligibilityInput = {
   primaryLanguage: string | null;
   repoShape: RepoShape | null;
   postedAt: Date | null;
+  createdAt?: Date | null;
   score: number | null;
   source: string;
   owner?: string | null;
@@ -20,8 +21,8 @@ export type EligibilityVerdict =
   | { eligible: false; reason: string; forceApproach?: never }
   | { eligible: true; forceApproach: "cleanroom-rebuild"; reason: string };
 
-const FRESHNESS_FLOOR_DAYS = 30;
-const FRESHNESS_FLOOR_STARS = 50;
+const FRESHNESS_FLOOR_DAYS = Math.max(0, parseInt(process.env.REPLEN_FRESHNESS_FLOOR_DAYS ?? "5", 10) || 5);
+const FRESHNESS_FLOOR_STARS = Math.max(0, parseInt(process.env.REPLEN_FRESHNESS_FLOOR_STARS ?? "50", 10) || 50);
 
 const LANGUAGE_FAMILY: Record<string, string> = {
   typescript: "ts-js",
@@ -68,8 +69,9 @@ export function checkEligibility(
     c.source.startsWith("spec-watch:") ||
     c.source.startsWith("health-watch:") ||
     c.source.startsWith("security-watch:");
-  if (!isFeedCandidate && c.postedAt && (c.score ?? 0) < FRESHNESS_FLOOR_STARS) {
-    const ageDays = (Date.now() - c.postedAt.getTime()) / (24 * 3600 * 1000);
+  const birth = c.createdAt ?? c.postedAt;
+  if (!isFeedCandidate && birth && (c.score ?? 0) < FRESHNESS_FLOOR_STARS) {
+    const ageDays = (Date.now() - birth.getTime()) / (24 * 3600 * 1000);
     if (ageDays < FRESHNESS_FLOOR_DAYS) {
       return { eligible: false, reason: `too fresh (${Math.round(ageDays)}d old, <${FRESHNESS_FLOOR_STARS}★)` };
     }
