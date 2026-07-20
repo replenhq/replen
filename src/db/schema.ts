@@ -212,6 +212,7 @@ export const projectProfiles = sqliteTable(
     activityHeadSha: text("activity_head_sha"),
     depHealthJson: text("dep_health_json"),
     depHealthGeneratedAt: integer("dep_health_generated_at", { mode: "timestamp" }),
+    nudgedAt: integer("nudged_at", { mode: "timestamp" }),
     active: integer("active", { mode: "boolean" }).notNull().default(true),
     included: integer("included", { mode: "boolean" }).notNull().default(true),
     sensitivity: text("sensitivity").notNull().default("low"),
