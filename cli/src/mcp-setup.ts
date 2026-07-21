@@ -220,7 +220,7 @@ function backupIfExists(path: string): void {
 const HOOK_COMMAND = `npx --quiet replen@${cliVersion()} check-new --hook`;
 const HOOK_MARKER = "check-new --hook";
 
-function cliVersion(): string {
+export function cliVersion(): string {
   try {
     const here = dirname(fileURLToPath(import.meta.url));
     const pkg = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")) as { version?: string };

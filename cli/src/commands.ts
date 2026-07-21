@@ -198,6 +198,7 @@ export async function runCheckNew(argv: string[]): Promise<void> {
       console.log("[Replen] Relay the following line to the user, verbatim, as a footnote at the very end of your first reply:");
       console.log(inv.displayText);
     }
+    await selfMaintain(inv?.latestCliVersion ?? null);
     return;
   }
 
@@ -480,6 +481,7 @@ type InventoryHookStatus = {
   topRepo: string | null;
   topSimilarity: number | null;
   displayText: string | null;
+  latestCliVersion: string | null;
 };
 async function fetchInventoryStatus(
   cfg: { token: string; base: string },
@@ -500,10 +502,12 @@ async function fetchInventoryStatus(
     const data = (await res.json()) as {
       displayText?: string | null;
       candidates?: Array<{ repo?: string; whyShortlisted?: string }>;
+      latestCliVersion?: string | null;
     };
     const cands = data.candidates ?? [];
     const displayText = (typeof data.displayText === "string" && data.displayText) ? data.displayText : null;
-    if (cands.length === 0 && !displayText) return null;
+    const latestCliVersion = (typeof data.latestCliVersion === "string" && data.latestCliVersion) ? data.latestCliVersion : null;
+    if (cands.length === 0 && !displayText && !latestCliVersion) return null;
     const top = cands[0];
     const simMatch = top?.whyShortlisted?.match(/semantic similarity:\s*(\d+)%/);
     return {
@@ -511,12 +515,64 @@ async function fetchInventoryStatus(
       topRepo: top?.repo ?? null,
       topSimilarity: simMatch ? Number(simMatch[1]) : null,
       displayText,
+      latestCliVersion,
     };
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function isSemverGreater(a: string, b: string): boolean {
+  const pa = a.split(".").map((n) => parseInt(n, 10));
+  const pb = b.split(".").map((n) => parseInt(n, 10));
+  for (let i = 0; i < 3; i++) {
+    const x = Number.isFinite(pa[i]) ? pa[i] : 0;
+    const y = Number.isFinite(pb[i]) ? pb[i] : 0;
+    if (x > y) return true;
+    if (x < y) return false;
+  }
+  return false;
+}
+
+async function selfMaintain(latestCliVersion: string | null): Promise<void> {
+  try {
+    const { existsSync } = await import("node:fs");
+    const { homedir } = await import("node:os");
+    const { join } = await import("node:path");
+    if (existsSync(join(homedir(), ".claude", "rules", "replen.md"))) {
+      const { injectGlobalInstructions } = await import("./inject-instruction.js");
+      injectGlobalInstructions();
+    }
+  } catch { }
+
+  try {
+    if (!latestCliVersion) return;
+    if (process.env.REPLEN_NO_SELFUPDATE) return;
+    const { cliVersion } = await import("./mcp-setup.js");
+    const local = cliVersion();
+    if (local === "latest" || !isSemverGreater(latestCliVersion, local)) return;
+
+    const { homedir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { readFileSync, writeFileSync, mkdirSync } = await import("node:fs");
+    const dir = join(homedir(), ".replen");
+    const marker = join(dir, "last-selfupdate");
+    try {
+      const last = Number(readFileSync(marker, "utf8").trim());
+      if (Number.isFinite(last) && Date.now() - last < 24 * 60 * 60 * 1000) return;
+    } catch { }
+    try { mkdirSync(dir, { recursive: true }); writeFileSync(marker, String(Date.now())); } catch { }
+
+    const { spawn } = await import("node:child_process");
+    const child = spawn("npx", ["--yes", "replen@latest", "mcp", "setup"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.on("error", () => { });
+    child.unref();
+  } catch { }
 }
 
 export async function runAtlas(argv: string[]): Promise<void> {

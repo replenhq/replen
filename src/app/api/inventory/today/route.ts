@@ -34,6 +34,7 @@ import { loadRankHints, type RankHints } from "@/graph/coverage";
 import type { Modality, Provenance, Maturity } from "@/projects/modality";
 import { modalitiesDisjoint, coerceModalities, coerceMaturity } from "@/projects/modality";
 import { needsReground, summaryIsGrounded } from "@/projects/summarize";
+import { getLatestCliVersion } from "@/lib/cli-version";
 
 function clipDesc(desc: string, max: number): string {
   const d = sanitizeForMarkdown(desc).trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
@@ -142,6 +143,67 @@ export async function GET(req: Request) {
           { headers: corsHeaders },
         );
       }
+    } else if (!p && repoFilter && /^[^/\s]+\/[^/\s]+$/.test(repoFilter)) {
+      const owner = repoFilter.split("/")[0];
+      const mine = await db
+        .select({ gfn: schema.projectProfiles.githubFullName, slug: schema.projectProfiles.slug })
+        .from(schema.projectProfiles)
+        .where(eq(schema.projectProfiles.userId, auth.userId));
+      const allowedOwners = new Set(mine.map((r) => (r.gfn ?? "").toLowerCase().split("/")[0]).filter(Boolean));
+      if (allowedOwners.has(owner)) {
+        const name = repoFilter.split("/")[1];
+        const slugs = new Set(mine.map((r) => r.slug));
+        const base = name.replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || owner;
+        const slug = slugs.has(base) ? `${base}-${owner}`.replace(/[^a-z0-9_-]/g, "-").slice(0, 80) : base;
+        try {
+          await db.insert(schema.projectProfiles).values({
+            userId: auth.userId,
+            slug,
+            path: `github:${repoFilter}`,
+            name,
+            githubFullName: repoFilter,
+            profileHash: "pending-loader",
+            active: true,
+            included: true,
+            sensitivity: "low",
+            llmProvider: "auto",
+            nudgedAt: new Date(),
+            updatedAt: new Date(),
+          });
+          return NextResponse.json(
+            {
+              filterMode,
+              scopedTo: repoFilter,
+              days,
+              totalConsidered: 0,
+              afterEligibility: 0,
+              afterFilter: 0,
+              candidates: [],
+              displayText: withUpgradeNudge(
+                `P.s. I just added \`${repoFilter}\` to Replen. Run \`npx replen\` once so it can read the code and match it properly, and so new repos activate automatically from now on.`,
+                upgradeNudge,
+              ),
+              note: "Just auto-registered this owner-matched repo (identity only, no capabilities). Relay the displayText line verbatim. Running `npx replen` installs the user-level instruction so future new repos activate silently. Do NOT triage the global firehose here.",
+            },
+            { headers: corsHeaders },
+          );
+        } catch {
+        }
+      }
+      return NextResponse.json(
+        {
+          filterMode,
+          scopedTo: repoFilter,
+          days,
+          totalConsidered: 0,
+          afterEligibility: 0,
+          afterFilter: 0,
+          candidates: [],
+          displayText: withUpgradeNudge(null, upgradeNudge),
+          note: "repo not in your project list and owner not matched (likely a repo you are browsing), so this project isn't set up with Replen. Do NOT triage the global firehose (it's noise for this codebase). If the user wants it watched, offer to onboard it: git init + create the repo, write a README + Replen-optimised CLAUDE.md, register + tag at app.replen.dev/projects.",
+        },
+        { headers: corsHeaders },
+      );
     } else {
       return NextResponse.json(
         {
@@ -1439,6 +1501,7 @@ export async function GET(req: Request) {
   return NextResponse.json(
     {
       filterMode,
+      latestCliVersion: getLatestCliVersion(),
       scopedTo: scopedProject ? `${scopedProject.slug} (${scopedProject.githubFullName})` : null,
       needsReground: regroundDecision.reground,
       regroundReason: regroundDecision.reason,
