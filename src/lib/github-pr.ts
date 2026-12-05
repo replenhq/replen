@@ -77,7 +77,9 @@ export async function createHandoffPR(input: CreateHandoffPRInput): Promise<Crea
     throw new Error(`branch create failed: ${branchRes.status} ${body.slice(0, 300)}`);
   }
 
-  const commitMessage = `digest: handoff for ${input.prTitle.replace(/^Handoff: /, "")}`;
+  const commitMessage = `digest: handoff for ${input.prTitle.replace(/^Handoff: /, "")}
+
+Co-Authored-By: replenhq <noreply@replen.dev>`;
   await ghJson(client, `/repos/${owner}/${repo}/contents/${encodeURIPathSegments(input.filePath)}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
