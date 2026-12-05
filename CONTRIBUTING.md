@@ -15,11 +15,11 @@ By contributing, you agree to the [Developer Certificate of Origin](#developer-c
 - Bug fixes in any path (`src/`, `cli/`, `mcp/`, scripts).
 - Pipeline improvements (fetchers, scoring, prompts) that have a clear motivating example. "I added a new source and it surfaces good repos for projects like X" beats "added a source".
 - Self-host ergonomics (deploy scripts, env-var handling, error messages on bad config).
-- Documentation. The docs site lives at [replenhq/docs-site](https://github.com/replenhq/docs-site), most doc PRs go there.
+- Documentation. The docs site lives at [replenhq/docs-site](https://github.com/replenhq/docs-site); most doc PRs go there.
 
 ## What's not in scope (without an issue first)
 
-- New LLM provider integrations beyond what's already supported (the primary slot is OpenAI-compatible and that covers most providers, a wire-format toggle on the sensitive slot covers the rest).
+- New LLM provider integrations beyond what's already supported (the primary slot is OpenAI-compatible and that covers most providers; a wire-format toggle on the sensitive slot covers the rest).
 - Hosting / billing / multi-tenant infrastructure changes.
 - "Replace component X with library Y" PRs where the motivation is taste rather than a concrete benefit.
 - Telemetry, analytics, or tracking of any kind.
@@ -42,7 +42,7 @@ The full self-host walkthrough is at <https://docs.replen.dev/self-host>.
 - TypeScript strict; `npm run lint` (currently `tsc --noEmit`) must pass.
 - Function declarations over `const foo = async () => ...` (this is the dominant style in the codebase).
 - Default exports are reserved for Next.js page/layout entry points. Everything else is a named export.
-- No comments that just restate what the code says. A comment that explains *why*, a constraint, an invariant, a workaround for a specific bug, is valuable. Everything else is noise.
+- No comments that just restate what the code says. A comment that explains *why* (a constraint, an invariant, a workaround for a specific bug) is valuable. Everything else is noise.
 - Error messages start lowercase ("invalid matchId", "match not found"), except when they open with an env-var name (`ENCRYPTION_KEY must be 32 bytes`).
 
 ## Commit + PR conventions
@@ -50,7 +50,7 @@ The full self-host walkthrough is at <https://docs.replen.dev/self-host>.
 - Branch off `main`. Keep branches short-lived.
 - **Sign off every commit** with `git commit -s`, which appends a `Signed-off-by` line certifying the [Developer Certificate of Origin](#developer-certificate-of-origin).
 - One logical change per commit. Squash trivial fix-ups before opening the PR.
-- Commit messages should explain the *why*, not the *what*, the diff already shows the what.
+- Commit messages should explain the *why*, not the *what*; the diff already shows the what.
 - PR description should cover: what changed, why, what you tested, and any caveats the reviewer should know.
 - **Do not** add AI/Claude/Codex/Copilot attribution to commit messages, PR descriptions, code comments, or any file content. The repo stays clean of AI attribution regardless of how the code was authored.
 
@@ -60,7 +60,7 @@ The repo doesn't have a formal test suite yet. For now:
 
 - TypeScript strict + `tsc --noEmit` catches a lot at the type level.
 - Pipeline logic is exercised by re-running against a seeded demo user (`scripts/seed-demo.ts`) plus the maintainer's own projects every morning.
-- Tests are welcome, Vitest is the planned target, but please discuss the shape (unit vs integration, fixture strategy) in an issue first so we don't end up with three competing patterns.
+- Tests are welcome (Vitest is the planned target), but please discuss the shape (unit vs integration, fixture strategy) in an issue first so we don't end up with three competing patterns.
 
 ## What happens after you open the PR
 

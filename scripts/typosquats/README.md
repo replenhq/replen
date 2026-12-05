@@ -8,7 +8,7 @@ Slots to claim (each gets one directory below):
 - `replen-cli`     → canonical: `replen`
 - `replen-mcp`     → canonical: `@replen/mcp`
 - `@replen/cli`    → canonical: `replen`
-- `@replenhq/mcp`  → canonical: `@replen/mcp` (defensive, we own `replenhq`
+- `@replenhq/mcp`  → canonical: `@replen/mcp` (defensive; we own `replenhq`
   on GitHub but not on npm)
 
 ## Publish + deprecate
@@ -17,7 +17,7 @@ For each slot, from the package directory:
 
 ```bash
 npm publish --access public
-npm deprecate <name>@0.0.0 "Renamed: install the canonical package, see homepage."
+npm deprecate <name>@0.0.0 "Renamed: install the canonical package; see homepage."
 ```
 
 Re-run on every canonical version bump to keep the homepage URL fresh.

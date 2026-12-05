@@ -36,7 +36,7 @@ curl -sS -H "x-digest-token: $TOKEN" \
   "$BASE/api/inventory/today?repo=<owner/name>&limit=5"
 ```
 
-Keep the first pull small (`limit=5`), the footnote's count is honest about
+Keep the first pull small (`limit=5`); the footnote's count is honest about
 the FULL solid set even when only ~5 are returned (it will say e.g. "5 solid,
 3 more solid"), so a small first pull stays calm without hiding anything. The
 "next batch" is an explicit higher-limit re-call (see Step 3), not a bigger
@@ -110,11 +110,11 @@ For each candidate, do this loop:
   - If you find one, read the file to understand what the user has built.
 - **Check `capabilityMaturity` / `capabilityMechanism` on the candidate** (present
   on facet-led matches). When Replen marks the matched capability `hand-rolled`,
-  it's a REPLACEMENT opportunity, the user built this from scratch, so a candidate
+  it's a REPLACEMENT opportunity: the user built this from scratch, so a candidate
   that does it properly can genuinely make the project *better*, not merely share
   its domain. `capabilityMechanism` tells you HOW they do it today (e.g. "regex +
   cheerio, no headless browser"); grep to that implementation and compare the
-  candidate's approach against it directly. This is where "makes it better" lives, 
+  candidate's approach against it directly. This is where "makes it better" lives:
   weight Pass 1 (adopt/port) and Pass 2 (upgrade) up accordingly. When it's
   `library-backed`, the capability is already solved: only surface a candidate
   that's concretely, nameably better (the Pass 2 bar), else lean `skip`/`covered`.

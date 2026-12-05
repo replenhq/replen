@@ -8,14 +8,14 @@ npx replen
 
 Claude Code, Codex, Cursor already know your code. Replen tells them what's happening *outside* it. The match decision happens *inside your AI tool's session* on your subscription tokens. Your code stays on your laptop. Replen never sees it.
 
-Four lenses, all surfaced the same calm way, quietly, in your AI tool's next reply, only when there's something real:
+Four lenses, all surfaced the same calm way: quietly, in your AI tool's next reply, only when there's something real:
 
-- **🔭 OSS repos**, a new library that replaces code you maintain, a pattern worth porting, a dead dep to swap.
-- **📦 Your stack**, a release in a dependency you actually use (`next`, `openai`, `prisma`, `viem`, … matched against your manifest).
-- **📜 Standards you implement**, EIP/ERC, TC39, and Chrome-deprecation changes matched to what your code touches.
-- **🩺 Upstream health**, a dep gone stale/archived, a hot bug others hit in your deps, or an incident on a service you use.
+- **🔭 OSS repos**: a new library that replaces code you maintain, a pattern worth porting, a dead dep to swap.
+- **📦 Your stack**: a release in a dependency you actually use (`next`, `openai`, `prisma`, `viem`, … matched against your manifest).
+- **📜 Standards you implement**: EIP/ERC, TC39, and Chrome-deprecation changes matched to what your code touches.
+- **🩺 Upstream health**: a dep gone stale/archived, a hot bug others hit in your deps, or an incident on a service you use.
 
-One discipline throughout: **silence beats a weak match**, if nothing clears the bar, Replen says nothing.
+One discipline throughout: **silence beats a weak match**. If nothing clears the bar, Replen says nothing.
 
 ## What `npx replen` does
 
@@ -31,9 +31,9 @@ In 60 seconds, the one-liner:
 8. Injects a small "Replen integration" section into each project's `CLAUDE.md` + `AGENTS.md`
 
 **What you do not provide:**
-- ❌ OpenAI / Anthropic API key, your AI tool's subscription handles all reasoning
-- ❌ GitHub PAT, optional, only if you want server-side handoff PRs later
-- ❌ Per-project setup, auto-discovered from your local filesystem
+- ❌ OpenAI / Anthropic API key: your AI tool's subscription handles all reasoning
+- ❌ GitHub PAT: optional, only if you want server-side handoff PRs later
+- ❌ Per-project setup: auto-discovered from your local filesystem
 
 Open Claude Code (or Codex) in any of your tracked repos and start working normally. When Replen has matches, your AI tool mentions them after answering your first message. Silent on quiet days.
 
@@ -56,7 +56,7 @@ npx replen logout          # forget saved auth (rotate on /settings to revoke)
 npx replen check-new            # one-shot: any new matches since you last
                                 # engaged? (used by the SessionStart hook)
 npx replen feed                 # show recent matches (default 2 days)
-npx replen watch                # keep a terminal open, rings the bell when
+npx replen watch                # keep a terminal open; rings the bell when
                                 # a new match lands. Default poll 5min.
 npx replen search <query>       # full-text search past matches
 npx replen starred              # starred matches + handoff PR status
@@ -69,11 +69,11 @@ Every data command accepts `--json` for scripting.
 
 ## How matches surface in Claude Code / Codex
 
-Three layers, defence-in-depth, at least one will fire:
+Three layers, defence-in-depth. At least one will fire:
 
 1. **SessionStart hook** runs `npx replen check-new --hook` at the start of every Claude Code session. If there's anything new, the JSON output appears in the agent's opening context.
 2. **MCP tool** `replen_match` is exposed to the agent at all times. The instructions in `CLAUDE.md` tell it to call this once early in each session (it returns the footnote + the candidate inventory).
-3. **CLAUDE.md / AGENTS.md instruction** (idempotent, marker-versioned) is injected into every tracked repo on setup. This is the most reliable layer, survives Claude Code version churn.
+3. **CLAUDE.md / AGENTS.md instruction** (idempotent, marker-versioned) is injected into every tracked repo on setup. This is the most reliable layer; it survives Claude Code version churn.
 
 Calm-cadence by design: most days are silent. 1-3 actionable matches a month per project.
 

@@ -1,12 +1,12 @@
-# Replen skills, NVIDIA SkillSpector security scan
+# Replen skills: NVIDIA SkillSpector security scan
 
-**Scanner:** [NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector) v2.2.3 to 16 threat categories / 64 patterns (prompt injection, data exfiltration, privilege
+**Scanner:** [NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector) v2.2.3: 16 threat categories / 64 patterns (prompt injection, data exfiltration, privilege
 escalation, supply-chain, excessive agency, system-prompt leakage, tool misuse,
 trigger abuse, dangerous code, MCP least-privilege, …) + live OSV.dev dependency
 lookups. Static analysis.
 **Scanned:** 2026-06-22. Per-skill reports alongside this file.
 
-## Result, all skills SAFE
+## Result: all skills SAFE
 
 | Skill | Score | Severity | Recommendation | Executable scripts | Dep vulns |
 |---|---|---|---|---|---|
@@ -18,13 +18,13 @@ lookups. Static analysis.
 No high or critical findings. No executable scripts in any skill. No vulnerable
 dependencies.
 
-## The two LOW/MEDIUM flags on `replen`, both reviewed, both benign
+## The two LOW/MEDIUM flags on `replen`: both reviewed, both benign
 
-1. **"Session persistence" (RA2, SKILL.md:11)**, false positive. The heuristic
+1. **"Session persistence" (RA2, SKILL.md:11)**: false positive. The heuristic
    matched the phrase *"running the matching loop locally"*. There is no persistence
-   mechanism, no cron, no startup script, no state file. It's descriptive prose.
+   mechanism: no cron, no startup script, no state file. It's descriptive prose.
 
-2. **"External transmission" (E1, SKILL.md:227)**, expected by design. The flagged
+2. **"External transmission" (E1, SKILL.md:227)**: expected by design. The flagged
    `curl POST /api/state` is the documented call to the user's **own** Replen server,
    token-authenticated, sending only **repo name + status + projectId**. It never
    transmits source code, secrets, or PII, consistent with Replen's core constraint
@@ -33,7 +33,7 @@ dependencies.
 ## Why this matters
 
 Replen's whole model runs the expensive reasoning **in the user's own agent session**
-, the skills are the in-session playbooks. An independent third-party scanner that
+(the skills are the in-session playbooks). An independent third-party scanner that
 knows nothing of Replen's design rating every skill **SAFE** (with the only flags
 being a keyword false-positive and the documented, no-code status API) is strong
 external evidence the skills are clean.

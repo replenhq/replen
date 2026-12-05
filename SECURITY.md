@@ -41,7 +41,7 @@ What we explicitly defend against:
 - **CSRF on server actions.** Next.js's same-origin guard plus a strict CSP including `form-action 'self'` and `frame-ancestors 'none'`.
 - **Prompt injection through scraped READMEs.** Untrusted content is wrapped in `<UNTRUSTED_…>` delimiters; the LLM is told to treat wrapped content as opaque data. Outputs are scanned for system-prompt leaks and URLs outside an allowlist (`github.com`, `*.githubusercontent.com`, etc.). On match, the writeup is discarded.
 - **SSRF via webhook URLs.** User-supplied webhook URLs are validated syntactically (https-only, no IP literals, no `.local`/`.internal` suffixes) and again at fetch time via DNS resolution against private/loopback/link-local/multicast ranges. The resolved address is pinned through an undici dispatcher so a hostile resolver cannot DNS-rebind between validation and fetch.
-- **SSRF + key exfil via user LLM base URL.** The Primary / Sensitive LLM base URLs accept the same SSRF gauntlet as webhooks (validate-on-save + resolve-and-pin-on-fetch). If the user overrides the base URL without supplying their own API key, we refuse to send the operator's shared env key, otherwise the user's chosen endpoint would receive a credential it shouldn't have.
+- **SSRF + key exfil via user LLM base URL.** The Primary / Sensitive LLM base URLs accept the same SSRF gauntlet as webhooks (validate-on-save + resolve-and-pin-on-fetch). If the user overrides the base URL without supplying their own API key, we refuse to send the operator's shared env key; otherwise the user's chosen endpoint would receive a credential it shouldn't have.
 - **Token in URL.** The CLI authorize flow uses a 2-minute one-time exchange code, not the long-lived ingest token, in browser-bound redirects.
 - **Plain-text settings dumps.** The settings page shows `•••••` for each secret on every render and only emits the plaintext ingest token once (via a `?newToken=…` redirect param consumed on the next render).
 
@@ -75,7 +75,7 @@ If you run replen for yourself on a public domain, set every flag below. Local-o
 
 ### Host hardening
 
-- `ufw default deny incoming; ufw allow 22/tcp`, Cloudflare Tunnel handles 443 without exposing a port.
+- `ufw default deny incoming; ufw allow 22/tcp`; Cloudflare Tunnel handles 443 without exposing a port.
 - Restrict SSH to publickey-only and 2FA.
 - File mode 0600 on `.env`, `data/digest.sqlite`, and any backups.
 
@@ -117,7 +117,7 @@ once the MCP package has been on a release that uses the canonical name for
 Neither endpoint emits `Access-Control-Allow-Origin: *`. The bookmarklet's
 browser context bypasses CORS for its own fetch; the MCP server is a Node
 process that doesn't go through a browser preflight at all. Browser
-cross-origin calls therefore fail at preflight even with a stolen token, 
+cross-origin calls therefore fail at preflight even with a stolen token;
 the token check is defence in depth, not the only line.
 
 ## Security posture
